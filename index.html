@@ -308,7 +308,7 @@ function nuevoEstado() {
     v: 5, rev: 0, actualizado: '',
     obra: {nombre: 'Casa del propietario', propietario: '', direccion: '', director: '', inicio: hoy(), tc: 1400, cerradoHasta: '', inflMensual: 0},
     etapas, gremios: GREMIOS_BASE.map(([nombre, i]) => ({id: uid(), nombre, etapaId: etapas[i].id})),
-    partidas: [], modif: [], egresos: [], ingresos: [], cac: CAC_SEED.map(x => ({...x})), log: []
+    partidas: [], modif: [], egresos: [], ingresos: [], docs: [], cac: CAC_SEED.map(x => ({...x})), log: []
   };
 }
 function migrar(d) {
@@ -325,7 +325,7 @@ function migrar(d) {
     if (p.cron && p.cron.length && !p.pagos.length) p.pagos = p.cron.map(c => ({concepto: 'Cronograma', pct: p.monto ? c.monto / p.monto * 100 : 0, ref: 'fecha', dias: 0, fecha: c.mes + '-15'}));
     delete p.cron;
   });
-  d.modif = d.modif || []; d.egresos = d.egresos || []; d.ingresos = d.ingresos || []; d.log = d.log || []; d.rev = d.rev || 0;
+  d.docs = (d.docs || []).map(x => ({...x, fotos: x.fotos || []})); d.modif = d.modif || []; d.egresos = d.egresos || []; d.ingresos = d.ingresos || []; d.log = d.log || []; d.rev = d.rev || 0;
   d.egresos.forEach(e => { e.fotos = e.fotos || []; e.itemId = e.itemId || ''; e.partidaId = e.partidaId || ''; e.compTipo = e.compTipo || ''; if (e.ivaPct === undefined) e.ivaPct = ''; });
   d.ingresos.forEach(i => { i.fotos = i.fotos || []; });
   d.modif.forEach(m => { m.fotos = m.fotos || []; });
@@ -575,7 +575,9 @@ function bannerAlertas() {
   const bad2 = ap.filter(a => a.nivel === 'bad'), warn2 = ap.filter(a => a.nivel === 'warn');
   const pend = S.modif.filter(m => !m.aprobado).length;
   const dias = (Date.now() - (+lsGet(KEY_EXP, 0))) / 864e5;
+  const hoy0 = hoy(), vd = (S.docs || []).filter(d => d.vence).map(d => ({d, dias: difDias(hoy0, d.vence)})).filter(x => x.dias <= 30).sort((a, b) => a.dias - b.dias);
   let h = '';
+  if (vd.length) h += `<div class="al warn"><h4>● Documentos por vencer o vencidos (${vd.length})</h4><ul>${vd.map(x => `<li><b>${esc(x.d.titulo)}</b> (${esc(x.d.categoria)}): ${x.dias < 0 ? 'venció el ' + fd(x.d.vence) + ' (hace ' + (-x.dias) + ' días)' : x.dias === 0 ? 'vence hoy' : 'vence el ' + fd(x.d.vence) + ' (en ' + x.dias + ' días)'}.</li>`).join('')}</ul></div>`;
   if (bad.length || bad2.length || tot) h += `<div class="al bad" role="alert"><h4>▲ Sobrepresupuesto (${bad.length + bad2.length + (tot ? 1 : 0)})</h4><ul>${tot}${bad.map(li).join('')}${bad2.map(a => `<li>${a.html}</li>`).join('')}</ul></div>`;
   if (warn.length || warn2.length) h += `<div class="al warn"><h4>● Cerca del tope o fuera de ritmo (${warn.length + warn2.length})</h4><ul>${warn.map(li).join('')}${warn2.map(a => `<li>${a.html}</li>`).join('')}</ul></div>`;
   if (pend) h += `<div class="al info"><h4>Modificaciones sin aprobar (${pend})</h4><ul><li>Hay ${pend} adicional(es) o deductivo(s) pendientes de aprobación del propietario. Todavía no cuentan en el presupuesto vigente.</li></ul></div>`;
@@ -645,9 +647,9 @@ const NAV = [
   {g: 'Control', items: [['resumen', 'Resumen'], ['presupuesto', 'Presupuesto'], ['contratos', 'Contratos']]},
   {g: 'Caja', items: [['egresos', 'Egresos'], ['ingresos', 'Aportes'], ['caja', 'Cierre de caja']]},
   {g: 'Plazos', items: [['flujo', 'Flujo de fondos'], ['gantt', 'Gantt de desembolsos']]},
-  {g: 'Referencias', items: [['cac', 'Índice CAC'], ['config', 'Configuración']]}
+  {g: 'Referencias', items: [['docs', 'Documentos'], ['cac', 'Índice CAC'], ['config', 'Configuración']]}
 ];
-const TITULOS = {resumen: 'Resumen de control', presupuesto: 'Presupuesto por gremio', contratos: 'Contratos y cuenta corriente', egresos: 'Registro de egresos', ingresos: 'Aportes de propietarios', caja: 'Cierre de caja', flujo: 'Flujo de fondos', gantt: 'Gantt de desembolsos', cac: 'Índice CAC', config: 'Configuración'};
+const TITULOS = {resumen: 'Resumen de control', presupuesto: 'Presupuesto por gremio', contratos: 'Contratos y cuenta corriente', egresos: 'Registro de egresos', ingresos: 'Aportes de propietarios', caja: 'Cierre de caja', flujo: 'Flujo de fondos', gantt: 'Gantt de desembolsos', docs: 'Documentos de obra', cac: 'Índice CAC', config: 'Configuración'};
 
 function pintarRiel() {
   $('#riel').innerHTML = `<div class="marca"><b>${esc(S.obra.nombre || 'Obra')}</b><span>${esc(S.obra.propietario || 'Administración de obra')}</span></div>` +
@@ -689,7 +691,7 @@ function render() {
   document.title = (S.obra.nombre || 'Control de obra') + ' · Control de obra';
   pintarRiel(); pintarRotulo();
   after = [];
-  const V = {resumen: vResumen, presupuesto: vPresupuesto, contratos: vContratos, egresos: vEgresos, ingresos: vIngresos, caja: vCaja, flujo: vFlujo, gantt: vGantt, cac: vCac, config: vConfig};
+  const V = {resumen: vResumen, presupuesto: vPresupuesto, contratos: vContratos, egresos: vEgresos, ingresos: vIngresos, docs: vDocs, caja: vCaja, flujo: vFlujo, gantt: vGantt, cac: vCac, config: vConfig};
   const aviso = ['resumen', 'presupuesto', 'contratos', 'egresos'].includes(VIEW) ? bannerAlertas() : '';
   $('#app').innerHTML = aviso + (V[VIEW] || vResumen)();
   after.forEach(f => f());
@@ -892,6 +894,30 @@ function vIngresos() {
   ${l.map(i => `<tr><td>${fd(i.fecha)}</td><td>${esc(i.aportante)}</td><td>${esc(i.concepto)}</td><td>${esc(i.comprobante)}</td><td>${esc(i.medio)}</td><td><span class="tag ${i.estado === 'Recibido' ? 'ok' : 'q'}">${esc(i.estado)}</span></td><td class="n">${i.moneda} ${fmt(i.importe)}</td><td class="n">${fmt(i.tc || S.obra.tc)}</td><td class="n">${moneyM(vEm(i, 'ARS'), 'ARS')}</td><td class="n">${moneyM(vEm(i, 'USD'), 'USD')}</td><td>${clip('ingresos', i)}</td>
     <td class="edit n"><button class="btn mini" data-act="editIngreso" data-id="${i.id}">Editar</button> <button class="btn mini del" data-act="delIngreso" data-id="${i.id}">Borrar</button></td></tr>`).join('')}
   <tr class="tot"><td colspan="8">Total (${l.length} aportes)</td><td class="n">${moneyM(tA, 'ARS')}</td><td class="n">${moneyM(tU, 'USD')}</td><td></td><td class="edit"></td></tr></tbody></table></div>` : '<div class="vacio">Sin aportes cargados.</div>'}`;
+}
+
+const DOC_CATS = ['Planos', 'Certificados', 'Manuales y fichas técnicas', 'Contratos', 'Permisos y habilitaciones', 'Seguros y garantías', 'Estudios técnicos', 'Especificaciones y catálogos', 'Actas e informes', 'Fotos y videos de avance', 'Correspondencia', 'Otros'];
+let DOCF = {cat: '', q: ''};
+function docsFiltrados() {
+  const q = nk(DOCF.q);
+  return [...(S.docs || [])].filter(d => (!DOCF.cat || d.categoria === DOCF.cat) && (!q || nk([d.titulo, d.categoria, d.notas, gNombre(d.gremioId), pNombre(d.partidaId), ...(d.fotos || []).map(f => f.nombre)].join(' ')).includes(q))).sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+}
+function tablaDocs() {
+  const l = docsFiltrados(), h0 = hoy();
+  if (!l.length) return '<div class="vacio">' + ((S.docs || []).length ? 'Ningún documento coincide con el filtro.' : 'Todavía no hay documentos. Cargá planos, certificados, manuales, contratos, permisos o seguros.') + '</div>';
+  return `<div class="tw"><table><thead><tr><th>Fecha</th><th>Documento</th><th>Categoría</th><th>Relacionado con</th><th>Vencimiento</th><th>Archivos</th><th class="edit"></th></tr></thead><tbody>${l.map(d => {
+    const dv = d.vence ? difDias(h0, d.vence) : null, rel = [d.gremioId ? gNombre(d.gremioId) : '', d.partidaId ? pNombre(d.partidaId) : ''].filter(Boolean).join(' › ');
+    return `<tr><td>${fd(d.fecha)}</td><td><b>${esc(d.titulo)}</b>${d.notas ? `<br><small>${esc(d.notas)}</small>` : ''}</td><td>${esc(d.categoria)}</td><td>${rel ? esc(rel) : '<span class="hint">General de la obra</span>'}</td>
+      <td>${d.vence ? fd(d.vence) + (dv < 0 ? ' <span class="tag bad">vencido</span>' : dv <= 30 ? ' <span class="tag q">en ' + dv + ' d</span>' : '') : '—'}</td><td>${clip('docs', d) || '<span class="hint">sin archivos</span>'}</td>
+      <td class="edit n"><button class="btn mini" data-act="editDoc" data-id="${d.id}">Editar</button> <button class="btn mini del" data-act="delDoc" data-id="${d.id}">Borrar</button></td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function vDocs() {
+  const n = (S.docs || []).length, arch = (S.docs || []).reduce((s, d) => s + (d.fotos || []).length, 0);
+  return `<div class="titulo"><h2>Documentos de la obra</h2><div class="sp"></div><button class="btn pri edit" data-act="nuevoDoc">Nuevo documento</button></div>
+  <p class="nota">Planos, certificados, manuales, contratos, permisos, seguros y todo lo que sirve para consultar ante una necesidad y no es un presupuesto. ${n} documento${n === 1 ? '' : 's'}, ${arch} archivo${arch === 1 ? '' : 's'}.</p>
+  <div class="tools"><label class="in">Categoría<select data-change="dcat"><option value="">Todas</option>${DOC_CATS.map(c => `<option ${DOCF.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+  <label class="in">Buscar<input id="dq" type="search" value="${esc(DOCF.q)}" placeholder="Título, nota o nombre de archivo"></label></div>
+  <div id="tablaDocs">${tablaDocs()}</div>`;
 }
 
 /* ============ Cierre de caja ============ */
@@ -1278,6 +1304,28 @@ function fModif(m) {
     logc(nuevo ? 'Modificación nueva' : 'Modificación editada', `${o.tipo} ${fmt(monto)} · ${pNombre(o.partidaId)} · ${rec.aprobado ? 'aprobada' : 'pendiente'}`);
   });
 }
+function fDoc(d) {
+  const nuevo = !d;
+  const v = d ? {...d} : {fecha: hoy(), titulo: '', categoria: DOCF.cat || 'Planos', gremioId: '', partidaId: '', vence: '', notas: '', fotos: []};
+  form(nuevo ? 'Nuevo documento' : 'Editar documento', [
+    {k: 'titulo', label: 'Título del documento', req: 1, full: 1, hint: 'Ej.: Plano de estructura rev. 2, Certificado de ART, Manual de la caldera'},
+    {k: 'categoria', label: 'Categoría', type: 'select', opts: DOC_CATS.map(c => [c, c])},
+    {k: 'fecha', label: 'Fecha del documento', type: 'date'},
+    {k: 'gremioId', label: 'Gremio relacionado (opcional)', type: 'select', opts: [['', 'General de la obra'], ...optG()]},
+    {k: 'partidaId', label: 'Partida relacionada (opcional)', type: 'select', opts: [['', 'Ninguna'], ...S.partidas.filter(p => !v.gremioId || p.gremioId === v.gremioId).map(p => [p.id, (p.sub ? p.sub + ' · ' : '') + (p.desc || 'partida') + (p.proveedor ? ' · ' + p.proveedor : '')])]},
+    {k: 'vence', label: 'Vencimiento (opcional)', type: 'date', hint: 'Certificados, seguros, permisos y garantías: avisa cuando faltan 30 días', full: 1},
+    {k: 'notas', label: 'Notas', type: 'area', full: 1},
+    {k: 'fotos', type: 'fotos'}
+  ], v, o => {
+    if (o.partidaId) { const p = partida(o.partidaId); if (p) o.gremioId = p.gremioId; }
+    if (nuevo) S.docs.push({id: uid(), ...o}); else Object.assign(d, o);
+    logc(nuevo ? 'Documento nuevo' : 'Documento editado', `${o.categoria} · ${o.titulo} (${o.fotos.length} archivos)`);
+  }, f => {
+    const sg = f.elements.gremioId, sp = f.elements.partidaId;
+    const llenar = sel => { sp.innerHTML = [['', 'Ninguna'], ...S.partidas.filter(p => !sg.value || p.gremioId === sg.value).map(p => [p.id, (p.sub ? p.sub + ' · ' : '') + (p.desc || 'partida') + (p.proveedor ? ' · ' + p.proveedor : '')])].map(([val, lab]) => `<option value="${esc(val)}">${esc(lab)}</option>`).join(''); sp.value = [...sp.options].some(o => o.value === sel) ? sel : ''; };
+    sg.onchange = () => llenar(sp.value); llenar(v.partidaId || '');
+  });
+}
 function fIngreso(i) {
   const nuevo = !i;
   const v = i ? {...i, tc: i.tc || S.obra.tc} : {fecha: hoy(), estado: 'Recibido', moneda: 'ARS', medio: 'Transferencia', tc: S.obra.tc, fotos: [], __traer: 1};
@@ -1394,8 +1442,8 @@ function fPagos(p) {
 
 /* ============ Exportar e importar ============ */
 function descargar(nombre, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
-const tipoDe = id => { for (const x of [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos]) { const f = (x.fotos || []).find(q => q.id === id); if (f) return f.tipo || 'image/jpeg'; } return 'image/jpeg'; };
-const fotosIds = () => [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos].flatMap(x => (x.fotos || []).map(f => f.id));
+const tipoDe = id => { for (const x of [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || [])]) { const f = (x.fotos || []).find(q => q.id === id); if (f) return f.tipo || 'image/jpeg'; } return 'image/jpeg'; };
+const fotosIds = () => [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || [])].flatMap(x => (x.fotos || []).map(f => f.id));
 function exportJSON() { lsSet(KEY_EXP, Date.now()); descargar('data.json', new Blob([JSON.stringify(S, null, 1)], {type: 'application/json'})); }
 async function exportPaquete() {
   if (typeof JSZip === 'undefined') return alert('No se pudo cargar la librería ZIP (sin internet).');
@@ -1471,10 +1519,10 @@ const KEY_PARQUE = 'obra_parque';
 const parqueMeta = () => { try { return JSON.parse(lsGet(KEY_PARQUE, 'null')); } catch (e) { return null; } };
 const KEY_WA = 'obra_wa', KEY_PSNAP = 'obra_pub_snap', KEY_WAMSG = 'obra_wa_msg';
 const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
-const snapNow = () => { const m = l => Object.fromEntries(S[l].map(x => [x.id, hashStr(JSON.stringify({...x, fotos: (x.fotos || []).length})) ])); return {e: m('egresos'), i: m('ingresos'), p: m('partidas'), m: m('modif')}; };
+const snapNow = () => { const m = l => Object.fromEntries(S[l].map(x => [x.id, hashStr(JSON.stringify({...x, fotos: (x.fotos || []).length})) ])); return {e: m('egresos'), i: m('ingresos'), p: m('partidas'), m: m('modif'), d: m('docs')}; };
 function cambiosTexto(prev, now) {
   if (!prev) return 'datos actualizados';
-  const NOM = {e: ['egreso', 'egresos', 'o'], i: ['aporte', 'aportes', 'o'], p: ['partida', 'partidas', 'a'], m: ['modificación', 'modificaciones', 'a']}, out = [];
+  const NOM = {e: ['egreso', 'egresos', 'o'], i: ['aporte', 'aportes', 'o'], p: ['partida', 'partidas', 'a'], m: ['modificación', 'modificaciones', 'a'], d: ['documento', 'documentos', 'o']}, out = [];
   Object.keys(NOM).forEach(k => {
     const a = prev[k] || {}, b = now[k] || {}; let nu = 0, ca = 0;
     Object.keys(b).forEach(id => { if (!(id in a)) nu++; else if (a[id] !== b[id]) ca++; });
@@ -1646,6 +1694,9 @@ document.addEventListener('click', ev => {
     S.modif.push({id: uid(), partidaId: p.id, fecha: hoy(), tipo: 'Actualización CAC', monto: Math.round(r.propuesta), motivo: `CAC ${p.cacTipo}: ${nombreMes(r.base)} → ${nombreMes(r.hasta)} (${fmt1(r.factor * 100)} %)`, aprobado: true, tc: S.obra.tc, fotos: []});
     logc('Actualización CAC', `${p.desc}: $ ${fmt(r.propuesta)}`); guardar(); render();
   }
+  else if (a === 'nuevoDoc') fDoc();
+  else if (a === 'editDoc') fDoc(S.docs.find(x => x.id === id));
+  else if (a === 'delDoc') borrar('docs', '¿Borrar este documento y sus archivos?', d => `Documento ${d.titulo}`);
   else if (a === 'nuevoIngreso') fIngreso();
   else if (a === 'editIngreso') fIngreso(S.ingresos.find(x => x.id === id));
   else if (a === 'delIngreso') borrar('ingresos', '¿Borrar este aporte y sus fotos?', i => `Aporte ${i.aportante} ${i.moneda} ${fmt(i.importe)}`);
@@ -1683,6 +1734,7 @@ document.addEventListener('change', ev => {
   if (c === 'group') GROUP = t.value;
   else if (c === 'fg') { FILT.g = t.value; FILT.p = ''; }
   else if (c === 'fp') FILT.p = t.value;
+  else if (c === 'dcat') DOCF.cat = t.value;
   else if (c === 'fe') FILT.estado = t.value;
   else if (c === 'gz') GZ = +t.value;
   else if (c === 'avance') { const p = partida(t.dataset.id); if (p) { const nv = Math.max(0, Math.min(100, parseFloat(t.value) || 0)); logc('Avance físico', `${p.desc}: ${p.avance} % → ${nv} %`); p.avance = nv; guardar(); } }
@@ -1692,6 +1744,7 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('input', ev => {
   if (ev.target.id === 'corte') { CORTE = ev.target.value; render(); return; }
+  if (ev.target.id === 'dq') { DOCF.q = ev.target.value; $('#tablaDocs').innerHTML = tablaDocs(); return; }
   if (ev.target.id === 'fq') { FILT.q = ev.target.value; $('#tablaEg').innerHTML = tablaEgresos(); hidratar(); }
 });
 $('#fJSON').onchange = ev => {
