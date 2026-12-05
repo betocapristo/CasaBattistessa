@@ -1637,10 +1637,18 @@ async function publicarJob(c) {
     const H = {Authorization: 'Bearer ' + c.token.trim(), Accept: 'application/vnd.github+json'};
     const base = `https://api.github.com/repos/${owner}/${repo}/contents/`;
     const put = async (path, b64c, msg) => {
-      let sha; const g = await fetch(base + path + '?ref=' + encodeURIComponent(c.branch), {headers: H});
-      if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error('GitHub respondió ' + g.status + (g.status === 401 ? ' (token inválido)' : g.status === 403 ? ' (sin permiso)' : ''));
-      const r = await fetch(base + path, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'}, body: JSON.stringify({message: msg, content: b64c, branch: c.branch, ...(sha ? {sha} : {})})});
-      if (!r.ok) { let m = ''; try { m = (await r.json()).message; } catch (e) { /* noop */ } throw new Error('No se pudo subir ' + path + ': ' + (m || r.status)); }
+      let ultimo = '';
+      for (let n = 0; n < 4; n++) {
+        let sha; const g = await fetch(base + path + '?ref=' + encodeURIComponent(c.branch) + '&_=' + Date.now() + n, {headers: H, cache: 'no-store'});
+        if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error('GitHub respondió ' + g.status + (g.status === 401 ? ' (token inválido)' : g.status === 403 ? ' (sin permiso)' : ''));
+        const r = await fetch(base + path, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify({message: msg, content: b64c, branch: c.branch, ...(sha ? {sha} : {})})});
+        if (r.ok) return;
+        let m = ''; try { m = (await r.json()).message; } catch (e) { /* noop */ }
+        ultimo = m || String(r.status);
+        if (r.status === 409 || r.status === 422 || /does not match/.test(ultimo)) { await new Promise(res => setTimeout(res, 1200 * (n + 1))); continue; }
+        break;
+      }
+      throw new Error('No se pudo subir ' + path + ': ' + ultimo);
     };
     c.clave = c.clave.normalize('NFC').trim();
     const ch = await sha(c.clave + '|' + saltLocal().join('.')), prev = JSON.parse(lsGet(KEY_GH, '{}'));
