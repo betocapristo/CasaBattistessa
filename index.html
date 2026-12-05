@@ -308,7 +308,7 @@ function nuevoEstado() {
     v: 5, rev: 0, actualizado: '',
     obra: {nombre: 'Casa del propietario', propietario: '', direccion: '', director: '', inicio: hoy(), tc: 1400, cerradoHasta: '', inflMensual: 0},
     etapas, gremios: GREMIOS_BASE.map(([nombre, i]) => ({id: uid(), nombre, etapaId: etapas[i].id})),
-    partidas: [], modif: [], egresos: [], ingresos: [], docs: [], cac: CAC_SEED.map(x => ({...x})), log: []
+    partidas: [], modif: [], egresos: [], ingresos: [], docs: [], cambios: [], cac: CAC_SEED.map(x => ({...x})), log: []
   };
 }
 function migrar(d) {
@@ -325,7 +325,7 @@ function migrar(d) {
     if (p.cron && p.cron.length && !p.pagos.length) p.pagos = p.cron.map(c => ({concepto: 'Cronograma', pct: p.monto ? c.monto / p.monto * 100 : 0, ref: 'fecha', dias: 0, fecha: c.mes + '-15'}));
     delete p.cron;
   });
-  d.docs = (d.docs || []).map(x => ({...x, fotos: x.fotos || []})); d.modif = d.modif || []; d.egresos = d.egresos || []; d.ingresos = d.ingresos || []; d.log = d.log || []; d.rev = d.rev || 0;
+  d.cambios = (d.cambios || []).map(x => ({...x, fotos: x.fotos || []})); d.docs = (d.docs || []).map(x => ({...x, fotos: x.fotos || []})); d.modif = d.modif || []; d.egresos = d.egresos || []; d.ingresos = d.ingresos || []; d.log = d.log || []; d.rev = d.rev || 0;
   d.egresos.forEach(e => { e.fotos = e.fotos || []; e.itemId = e.itemId || ''; e.partidaId = e.partidaId || ''; e.compTipo = e.compTipo || ''; if (e.ivaPct === undefined) e.ivaPct = ''; });
   d.ingresos.forEach(i => { i.fotos = i.fotos || []; });
   d.modif.forEach(m => { m.fotos = m.fotos || []; });
@@ -576,7 +576,9 @@ function bannerAlertas() {
   const pend = S.modif.filter(m => !m.aprobado).length;
   const dias = (Date.now() - (+lsGet(KEY_EXP, 0))) / 864e5;
   const hoy0 = hoy(), vd = (S.docs || []).filter(d => d.vence).map(d => ({d, dias: difDias(hoy0, d.vence)})).filter(x => x.dias <= 30).sort((a, b) => a.dias - b.dias);
+  const cj = cajaCalc(), sg = sugerenciaCambio(cj);
   let h = '';
+  if (sg) h += `<div class="al warn"><h4>● ${sg.titulo}</h4><ul><li>${sg.texto}</li></ul></div>`;
   if (vd.length) h += `<div class="al warn"><h4>● Documentos por vencer o vencidos (${vd.length})</h4><ul>${vd.map(x => `<li><b>${esc(x.d.titulo)}</b> (${esc(x.d.categoria)}): ${x.dias < 0 ? 'venció el ' + fd(x.d.vence) + ' (hace ' + (-x.dias) + ' días)' : x.dias === 0 ? 'vence hoy' : 'vence el ' + fd(x.d.vence) + ' (en ' + x.dias + ' días)'}.</li>`).join('')}</ul></div>`;
   if (bad.length || bad2.length || tot) h += `<div class="al bad" role="alert"><h4>▲ Sobrepresupuesto (${bad.length + bad2.length + (tot ? 1 : 0)})</h4><ul>${tot}${bad.map(li).join('')}${bad2.map(a => `<li>${a.html}</li>`).join('')}</ul></div>`;
   if (warn.length || warn2.length) h += `<div class="al warn"><h4>● Cerca del tope o fuera de ritmo (${warn.length + warn2.length})</h4><ul>${warn.map(li).join('')}${warn2.map(a => `<li>${a.html}</li>`).join('')}</ul></div>`;
@@ -594,13 +596,24 @@ function avisoTrasGuardar(gremioId, partidaId) {
 }
 
 /* ---- Caja ---- */
+function sugerenciaCambio(c) {
+  const tc = S.obra.tc || 0; if (!tc) return null;
+  if (c.sU < -0.5) { const usd = Math.ceil(-c.sU); return {tipo: 'Compra de USD', usd, boton: 'Registrar compra de ' + moneyM(usd, 'USD'), titulo: 'Caja en dólares negativa', texto: `Se pagaron ${moneyM(-c.sU, 'USD')} más de los que ingresaron. Para cubrirlo hay que comprar dólares con pesos: son unos <b>${moneyM(usd * tc, 'ARS')}</b> al dólar de referencia ($${fmt(tc)}). Después de registrar la compra, la caja en pesos baja en ese monto y la de dólares queda en cero.`}; }
+  if (c.sA < -0.5 && c.sU > 0.5) { const usd = Math.min(c.sU, Math.ceil(-c.sA / tc)); return {tipo: 'Venta de USD', usd, boton: 'Registrar venta de ' + moneyM(usd, 'USD'), titulo: 'Caja en pesos negativa', texto: `Se pagaron ${moneyM(-c.sA, 'ARS')} más de los que ingresaron. Podés cubrirlo vendiendo unos ${moneyM(usd, 'USD')} de la caja en dólares al dólar de referencia ($${fmt(tc)}).`}; }
+  return null;
+}
 function cajaCalc() {
   const mov = {}, pen = {};
-  const get = k => mov[k] || (mov[k] = {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0});
+  const get = k => mov[k] || (mov[k] = {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0, cmbA: 0, cmbU: 0});
   const getP = k => pen[k] || (pen[k] = {A: 0, U: 0, c: 0});
   S.ingresos.filter(i => i.estado === 'Recibido' && i.fecha).forEach(i => {
     if (CORTE && i.fecha > CORTE) return;
     const r = get(i.fecha.slice(0, 7)); if (i.moneda === 'ARS') r.apoA += i.importe; else r.apoU += i.importe; r.apo += vE(i);
+  });
+  (S.cambios || []).filter(x => x.fecha).forEach(x => {
+    if (CORTE && x.fecha > CORTE) return;
+    const r = get(x.fecha.slice(0, 7)), sg = x.tipo === 'Venta de USD' ? -1 : 1;
+    r.cmbU += sg * x.usd; r.cmbA -= sg * x.ars;
   });
   S.egresos.filter(e => e.estado === 'Pagado' && e.fecha).forEach(e => {
     if (CORTE && e.fecha > CORTE) return;
@@ -614,8 +627,8 @@ function cajaCalc() {
   if (keys.length) {
     let k = keys[0]; const fin = keys[keys.length - 1];
     while (k <= fin) {
-      const r = mov[k] || {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0};
-      const iniC = sC; sA += r.apoA - r.egA; sU += r.apoU - r.egU; sC += r.apo - r.eg;
+      const r = mov[k] || {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0, cmbA: 0, cmbU: 0};
+      const iniC = sC; sA += r.apoA - r.egA + r.cmbA; sU += r.apoU - r.egU + r.cmbU; sC += r.apo - r.eg;
       filas.push({k, iniC, ...r, sA, sU, sC}); k = sumarMes(k, 1);
     }
   }
@@ -924,19 +937,26 @@ function vDocs() {
 function vCaja() {
   const c = cajaCalc(), neg = n => n < -0.5 ? 'neg' : '';
   const totApo = c.filas.reduce((s, f) => s + f.apo, 0), totEg = c.filas.reduce((s, f) => s + f.eg, 0), totSug = c.proy.reduce((s, p) => s + p.aporte, 0);
+  const sug = sugerenciaCambio(c), cmb = [...(S.cambios || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   return `<div class="titulo"><h2>Cierre de caja${CORTE ? ' al ' + fd(CORTE) : ''}</h2><div class="sp"></div>
     <label class="hint" for="corte">Cierre al</label><input type="date" id="corte" value="${CORTE}"><button class="btn" data-act="corteHoy">Hoy</button><button class="btn" data-act="corteTodo">Todo</button></div>
   <div class="lect">
     <div><small>Saldo de caja</small><b class="${neg(c.sC)}">${money(c.sC)}</b><em>aportes recibidos − egresos pagados</em></div>
     <div><small>Caja en pesos</small><b class="${neg(c.sA)}">${moneyM(c.sA, 'ARS')}</b><em>${c.sA < -0.5 ? 'pagado de más: reponer pesos' : 'disponible en pesos'}</em></div>
-    <div><small>Caja en dólares</small><b class="${neg(c.sU)}">${moneyM(c.sU, 'USD')}</b><em>${c.sU < -0.5 ? 'pagado de más: reponer dólares' : 'disponible en dólares'}</em></div>
+    <div><small>Caja en dólares</small><b class="${neg(c.sU)}">${moneyM(c.sU, 'USD')}</b><em>${c.sU < -0.5 ? 'en rojo: comprá dólares con pesos' : 'disponible en dólares'}</em></div>
     <div><small>Aportes a solicitar</small><b class="${totSug > 0 ? 'neg' : 'pos'}">${money(totSug)}</b><em>según plan de pagos y egresos pendientes</em></div>
   </div>
+  ${sug ? `<div class="al warn" role="status"><h4>● ${sug.titulo}</h4><ul><li>${sug.texto}</li></ul><div class="tools edit"><button class="btn pri" data-act="nuevoCambio" data-tipo="${sug.tipo}" data-usd="${sug.usd}">${sug.boton}</button></div></div>` : ''}
   <h3 class="sec">Movimiento mensual</h3>
-  ${c.filas.length ? `<div class="tw"><table><thead><tr><th>Mes</th><th class="n">Saldo inicial (${MON})</th><th class="n">+ Aportes</th><th class="n">− Egresos pagados</th><th class="n">= Saldo final (${MON})</th><th class="n">Caja ARS</th><th class="n">Caja USD</th></tr></thead><tbody>
-  ${c.filas.map(f => `<tr><td>${nombreMes(f.k)}</td><td class="n">${money(f.iniC)}</td><td class="n pos">${money(f.apo)}</td><td class="n">${money(f.eg)}</td><td class="n"><b class="${neg(f.sC)}">${money(f.sC)}</b></td><td class="n ${neg(f.sA)}">${moneyM(f.sA, 'ARS')}</td><td class="n ${neg(f.sU)}">${moneyM(f.sU, 'USD')}</td></tr>`).join('')}
-  <tr class="tot"><td>Total</td><td></td><td class="n">${money(totApo)}</td><td class="n">${money(totEg)}</td><td class="n">${money(c.sC)}</td><td class="n">${moneyM(c.sA, 'ARS')}</td><td class="n">${moneyM(c.sU, 'USD')}</td></tr></tbody></table></div>
-  <p class="nota">Cuentan solo aportes Recibidos y egresos Pagados. La caja por moneda usa los importes originales, sin conversión, para conciliar contra el efectivo y las cuentas reales. El consolidado convierte cada movimiento con su propia cotización. Una caja negativa indica que se pagó con fondos de otra moneda o con un aporte que todavía no registraste.</p>` : '<div class="vacio">Sin movimientos de caja. Registrá aportes recibidos y egresos pagados.</div>'}
+  ${c.filas.length ? `<div class="tw"><table><thead><tr><th>Mes</th><th class="n">Saldo inicial (${MON})</th><th class="n">+ Aportes</th><th class="n">− Egresos pagados</th><th class="n">= Saldo final (${MON})</th><th class="n">Compra / venta US$</th><th class="n">Caja ARS</th><th class="n">Caja USD</th></tr></thead><tbody>
+  ${c.filas.map(f => `<tr><td>${nombreMes(f.k)}</td><td class="n">${money(f.iniC)}</td><td class="n pos">${money(f.apo)}</td><td class="n">${money(f.eg)}</td><td class="n"><b class="${neg(f.sC)}">${money(f.sC)}</b></td><td class="n">${f.cmbU ? (f.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(f.cmbU), 'USD') : '—'}</td><td class="n ${neg(f.sA)}">${moneyM(f.sA, 'ARS')}</td><td class="n ${neg(f.sU)}">${moneyM(f.sU, 'USD')}</td></tr>`).join('')}
+  <tr class="tot"><td>Total</td><td></td><td class="n">${money(totApo)}</td><td class="n">${money(totEg)}</td><td class="n">${money(c.sC)}</td><td class="n">${moneyM(c.filas.reduce((s, f) => s + f.cmbU, 0), 'USD')}</td><td class="n">${moneyM(c.sA, 'ARS')}</td><td class="n">${moneyM(c.sU, 'USD')}</td></tr></tbody></table></div>
+  <p class="nota">Cuentan solo aportes Recibidos y egresos Pagados, más las compras y ventas de dólares que registres abajo. La caja por moneda usa los importes originales, sin conversión, para conciliar contra el efectivo y las cuentas reales. El consolidado convierte cada movimiento con su propia cotización. Una caja negativa indica que se pagó con fondos de otra moneda o con un aporte que todavía no registraste.</p>` : '<div class="vacio">Sin movimientos de caja. Registrá aportes recibidos y egresos pagados.</div>'}
+  <h3 class="sec">Compra y venta de dólares</h3>
+  <p class="nota">Movimiento interno entre tus pesos y tus dólares: no es un gasto ni un aporte, no cambia el saldo de caja consolidado, pero sí la caja en pesos y la caja en dólares. Registrá acá cada compra o venta para que ninguna de las dos quede en negativo.</p>
+  <div class="tools edit"><button class="btn pri" data-act="nuevoCambio">Registrar compra o venta de dólares</button></div>
+  ${cmb.length ? `<div class="tw"><table><thead><tr><th>Fecha</th><th>Operación</th><th class="n">Dólares</th><th class="n">Cotización</th><th class="n">Pesos</th><th>Notas</th><th></th><th class="edit"></th></tr></thead><tbody>${cmb.map(x => `<tr><td>${fd(x.fecha)}</td><td>${esc(x.tipo)}</td><td class="n">${moneyM(x.usd, 'USD')}</td><td class="n">${fmt(x.tc)}</td><td class="n">${moneyM(x.ars, 'ARS')}</td><td>${esc(x.notas || '')}</td><td>${clip('cambios', x)}</td>
+  <td class="edit n"><button class="btn mini" data-act="editCambio" data-id="${x.id}">Editar</button> <button class="btn mini del" data-act="delCambio" data-id="${x.id}">Borrar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin operaciones de compra o venta de dólares.</div>'}
   <h3 class="sec">Aportes a solicitar (${MON})</h3>
   ${c.proy.length ? `<div class="tw"><table><thead><tr><th>Mes</th><th class="n">Plan de pagos</th><th class="n">Egresos pendientes</th><th class="n">Requerido</th><th class="n">Caja disponible</th><th class="n">Aporte sugerido</th></tr></thead><tbody>
   ${c.proy.map(p => `<tr><td>${nombreMes(p.k)}</td><td class="n">${money(p.prog)}</td><td class="n">${money(p.pend)}</td><td class="n">${money(p.req)}</td><td class="n">${money(p.disp)}</td><td class="n"><b class="${p.aporte > 0 ? 'neg' : 'pos'}">${money(p.aporte)}</b></td></tr>`).join('')}
@@ -1326,6 +1346,29 @@ function fDoc(d) {
     sg.onchange = () => llenar(sp.value); llenar(v.partidaId || '');
   });
 }
+function fCambio(x, pre) {
+  const nuevo = !x;
+  const v = x ? {...x} : {fecha: hoy(), tipo: (pre && pre.tipo) || 'Compra de USD', usd: (pre && pre.usd) || 0, tc: S.obra.tc, ars: 0, notas: '', fotos: [], __traer: 1};
+  form(nuevo ? 'Compra o venta de dólares' : 'Editar operación de dólares', [
+    {k: 'fecha', label: 'Fecha', type: 'date', req: 1},
+    {k: 'tipo', label: 'Operación', type: 'select', opts: [['Compra de USD', 'Compra de dólares (pago con pesos)'], ['Venta de USD', 'Venta de dólares (cobro en pesos)']]},
+    {k: 'usd', label: 'Dólares', type: 'number', req: 1, min: 0.01},
+    {k: 'tc', label: 'Cotización de la operación (ARS por USD) *', type: 'number', req: 1, min: 0.01, full: 1, dolar: 1, hint: 'Traemos el dólar blue de referencia; si compraste a otro precio, corregilo.'},
+    {k: 'notas', label: 'Notas', type: 'area', full: 1},
+    {k: 'fotos', type: 'fotos'}
+  ], v, o => {
+    if (bloq(o.fecha) || (!nuevo && bloq(x.fecha))) { cerrado(); return false; }
+    o.ars = Math.round(o.usd * o.tc * 100) / 100;
+    if (o.tc > 0) S.obra.tc = o.tc;
+    if (nuevo) S.cambios.push({id: uid(), ...o}); else Object.assign(x, o);
+    logc(nuevo ? 'Cambio de dólares' : 'Cambio de dólares editado', `${o.tipo} US$ ${fmt(o.usd)} a $${fmt(o.tc)} = $ ${fmt(o.ars)}`);
+  }, f => {
+    const u = f.elements.usd, t = f.elements.tc, h = document.createElement('span'); h.className = 'hint'; h.id = 'cmbTot';
+    t.closest('label').appendChild(h);
+    const calc = () => { const a = (parseFloat(u.value) || 0) * (parseFloat(t.value) || 0); h.textContent = a ? 'Equivale a $ ' + fmt(a) + ' en pesos.' : ''; };
+    u.addEventListener('input', calc); t.addEventListener('input', calc); setTimeout(calc, 600); calc();
+  });
+}
 function fIngreso(i) {
   const nuevo = !i;
   const v = i ? {...i, tc: i.tc || S.obra.tc} : {fecha: hoy(), estado: 'Recibido', moneda: 'ARS', medio: 'Transferencia', tc: S.obra.tc, fotos: [], __traer: 1};
@@ -1442,8 +1485,8 @@ function fPagos(p) {
 
 /* ============ Exportar e importar ============ */
 function descargar(nombre, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
-const tipoDe = id => { for (const x of [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || [])]) { const f = (x.fotos || []).find(q => q.id === id); if (f) return f.tipo || 'image/jpeg'; } return 'image/jpeg'; };
-const fotosIds = () => [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || [])].flatMap(x => (x.fotos || []).map(f => f.id));
+const tipoDe = id => { for (const x of [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || []), ...(S.cambios || [])]) { const f = (x.fotos || []).find(q => q.id === id); if (f) return f.tipo || 'image/jpeg'; } return 'image/jpeg'; };
+const fotosIds = () => [...S.partidas, ...S.modif, ...S.egresos, ...S.ingresos, ...(S.docs || []), ...(S.cambios || [])].flatMap(x => (x.fotos || []).map(f => f.id));
 function exportJSON() { lsSet(KEY_EXP, Date.now()); descargar('data.json', new Blob([JSON.stringify(S, null, 1)], {type: 'application/json'})); }
 async function exportPaquete() {
   if (typeof JSZip === 'undefined') return alert('No se pudo cargar la librería ZIP (sin internet).');
@@ -1471,6 +1514,7 @@ function exportXLSX() {
   add(egresosFiltrados().map(e => ({Fecha: e.fecha, Gremio: gNombre(e.gremioId), Partida: pNombre(e.partidaId), Ítem: itemNombre(e), Proveedor: e.proveedor, Concepto: e.concepto, 'Tipo comprobante': e.compTipo, Comprobante: e.comprobante, 'IVA %': e.ivaPct, Medio: e.medio, Estado: e.estado, Moneda: e.moneda, Importe: e.importe, Dólar: e.tc || S.obra.tc, ARS: Math.round(vEm(e, 'ARS')), USD: Math.round(vEm(e, 'USD'))})), 'Egresos');
   add(S.ingresos.map(i => ({Fecha: i.fecha, Aportante: i.aportante, Concepto: i.concepto, Comprobante: i.comprobante, Medio: i.medio, Estado: i.estado, Moneda: i.moneda, Importe: i.importe, Dólar: i.tc || S.obra.tc, ARS: Math.round(vEm(i, 'ARS')), USD: Math.round(vEm(i, 'USD'))})), 'Aportes');
   add(cajaCalc().filas.map(f => ({Mes: f.k, ['Saldo inicial ' + MON]: Math.round(f.iniC), ['Aportes ' + MON]: Math.round(f.apo), ['Egresos pagados ' + MON]: Math.round(f.eg), ['Saldo final ' + MON]: Math.round(f.sC), 'Caja ARS': Math.round(f.sA), 'Caja USD': Math.round(f.sU)})), 'Cierre de caja');
+  add((S.cambios || []).map(x => ({Fecha: x.fecha, Operación: x.tipo, Dólares: x.usd, Cotización: x.tc, Pesos: x.ars, Notas: x.notas})), 'Compra venta de dólares');
   add(agrupar('gremio').map(r => ({Gremio: r.k, ['Vigente ' + MON]: Math.round(r.pres), Pagado: Math.round(r.pag), Pendiente: Math.round(r.pen), Saldo: Math.round(r.pres - r.pag - r.pen)})), 'Resumen por gremio');
   XLSX.writeFile(wb, 'control-de-obra.xlsx'); lsSet(KEY_EXP, Date.now());
 }
@@ -1519,10 +1563,10 @@ const KEY_PARQUE = 'obra_parque';
 const parqueMeta = () => { try { return JSON.parse(lsGet(KEY_PARQUE, 'null')); } catch (e) { return null; } };
 const KEY_WA = 'obra_wa', KEY_PSNAP = 'obra_pub_snap', KEY_WAMSG = 'obra_wa_msg';
 const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
-const snapNow = () => { const m = l => Object.fromEntries(S[l].map(x => [x.id, hashStr(JSON.stringify({...x, fotos: (x.fotos || []).length})) ])); return {e: m('egresos'), i: m('ingresos'), p: m('partidas'), m: m('modif'), d: m('docs')}; };
+const snapNow = () => { const m = l => Object.fromEntries(S[l].map(x => [x.id, hashStr(JSON.stringify({...x, fotos: (x.fotos || []).length})) ])); return {e: m('egresos'), i: m('ingresos'), p: m('partidas'), m: m('modif'), d: m('docs'), c: m('cambios')}; };
 function cambiosTexto(prev, now) {
   if (!prev) return 'datos actualizados';
-  const NOM = {e: ['egreso', 'egresos', 'o'], i: ['aporte', 'aportes', 'o'], p: ['partida', 'partidas', 'a'], m: ['modificación', 'modificaciones', 'a'], d: ['documento', 'documentos', 'o']}, out = [];
+  const NOM = {e: ['egreso', 'egresos', 'o'], i: ['aporte', 'aportes', 'o'], p: ['partida', 'partidas', 'a'], m: ['modificación', 'modificaciones', 'a'], d: ['documento', 'documentos', 'o'], c: ['cambio de dólares', 'cambios de dólares', 'o']}, out = [];
   Object.keys(NOM).forEach(k => {
     const a = prev[k] || {}, b = now[k] || {}; let nu = 0, ca = 0;
     Object.keys(b).forEach(id => { if (!(id in a)) nu++; else if (a[id] !== b[id]) ca++; });
@@ -1697,6 +1741,9 @@ document.addEventListener('click', ev => {
   else if (a === 'nuevoDoc') fDoc();
   else if (a === 'editDoc') fDoc(S.docs.find(x => x.id === id));
   else if (a === 'delDoc') borrar('docs', '¿Borrar este documento y sus archivos?', d => `Documento ${d.titulo}`);
+  else if (a === 'nuevoCambio') fCambio(null, {tipo: el.dataset.tipo, usd: +el.dataset.usd || 0});
+  else if (a === 'editCambio') fCambio(S.cambios.find(x => x.id === id));
+  else if (a === 'delCambio') borrar('cambios', '¿Borrar esta operación de dólares?', x => `Cambio de dólares ${x.tipo} US$ ${fmt(x.usd)}`);
   else if (a === 'nuevoIngreso') fIngreso();
   else if (a === 'editIngreso') fIngreso(S.ingresos.find(x => x.id === id));
   else if (a === 'delIngreso') borrar('ingresos', '¿Borrar este aporte y sus fotos?', i => `Aporte ${i.aportante} ${i.moneda} ${fmt(i.importe)}`);
