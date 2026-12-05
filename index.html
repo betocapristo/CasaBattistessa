@@ -1587,6 +1587,8 @@ function cambiosTexto(prev, now) {
   if (elim) out.push('• ' + elim + ' registro' + (elim > 1 ? 's' : '') + ' eliminado' + (elim > 1 ? 's' : ''));
   return out.length ? out.join('\n') : '• Ajustes menores';
 }
+const waEnviado = () => { lsSet(KEY_PSNAP, JSON.stringify(snapNow())); lsSet(KEY_WAMSG, ''); };
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-wasent]')) setTimeout(waEnviado, 0); });
 const wasContactos = () => { try { return JSON.parse(lsGet(KEY_WA, '[]')); } catch (e) { return []; } };
 const waNum = t => String(t || '').replace(/\D/g, '');
 function waLink(c, cambios) {
@@ -1598,7 +1600,7 @@ function waLink(c, cambios) {
 function avisosHtml(cambios) {
   const cs = wasContactos();
   if (!cs.length) return '<p class="hint">Para avisar por WhatsApp, cargá un contacto en Configuración → Avisos por WhatsApp.</p>';
-  return `<div class="tools">${cs.map(c => `<a class="btn pri" href="${esc(waLink(c, cambios))}" target="_blank" rel="noopener">Avisar a ${esc(c.nombre || c.tel)} por WhatsApp</a>`).join('')}</div><p class="hint">Se abre WhatsApp con el mensaje escrito; solo falta tocar Enviar.</p>`;
+  return `<div class="tools">${cs.map(c => `<a class="btn pri" data-wasent="1" href="${esc(waLink(c, cambios))}" target="_blank" rel="noopener">Avisar a ${esc(c.nombre || c.tel)} por WhatsApp</a>`).join('')}</div><p class="hint">Se abre WhatsApp con el mensaje escrito; solo falta tocar Enviar.</p>`;
 }
 function fWa(i) {
   const cs = wasContactos(), c = i === undefined ? {nombre: '', tel: ''} : cs[i];
@@ -1680,7 +1682,8 @@ async function publicarJob(c) {
     try { sessionStorage.setItem('obra_clave', c.clave); } catch (e2) { /* noop */ }
     logc('Publicación', c.repo + ' · ' + ids.length + ' fotos nuevas'); guardar();
     let prevS = null; try { prevS = JSON.parse(lsGet(KEY_PSNAP, 'null')); } catch (e3) { /* noop */ }
-    const nowS = snapNow(), cambios = cambiosTexto(prevS, nowS); lsSet(KEY_PSNAP, JSON.stringify(nowS)); lsSet(KEY_WAMSG, cambios);
+    const nowS = snapNow(); if (!prevS) lsSet(KEY_PSNAP, JSON.stringify(nowS));
+    const cambios = cambiosTexto(prevS, nowS); lsSet(KEY_WAMSG, cambios);
     est.innerHTML = '<b>Publicado.</b> En un par de minutos el propietario ve la versión nueva con su clave.<br>Novedades: ' + esc(cambios) + '.' + avisosHtml(cambios);
     const bt = $('#modal .bt .btn.pri'); if (bt) bt.disabled = true; const cb = $('#modal .bt .btn:not(.pri)'); if (cb) cb.textContent = 'Cerrar';
     render();
@@ -1791,7 +1794,7 @@ document.addEventListener('click', ev => {
   else if (a === 'waNuevo') fWa();
   else if (a === 'waEdit') fWa(+el.dataset.i);
   else if (a === 'waDel') { const cs = wasContactos(); if (confirm('¿Quitar este contacto?')) { cs.splice(+el.dataset.i, 1); lsSet(KEY_WA, JSON.stringify(cs)); render(); } }
-  else if (a === 'waAvisar') { const cs = wasContactos(), c = cs[+el.dataset.i]; if (c) window.open(waLink(c, lsGet(KEY_WAMSG, '')), '_blank', 'noopener'); }
+  else if (a === 'waAvisar') { const cs = wasContactos(), c = cs[+el.dataset.i]; if (c) { window.open(waLink(c, lsGet(KEY_WAMSG, '')), '_blank', 'noopener'); waEnviado(); } }
   else if (a === 'demo') demo();
   else if (a === 'restaurar') { const sn = JSON.parse(lsGet(KEY_SNAP, '[]'))[+el.dataset.i]; if (sn && confirm('Se reemplazan los datos actuales por la copia del ' + fd(sn.d) + '. ¿Seguir?')) { S = migrar(JSON.parse(sn.data)); logc('Restauración', 'copia del ' + sn.d); guardar(); render(); } }
   else if (a === 'reset') { if (confirm('¿Borrar TODOS los datos de este navegador, incluidas las fotos? Exportá antes el respaldo si querés conservarlos.')) { fotosIds().forEach(fDel); S = nuevoEstado(); guardar(); render(); } }
