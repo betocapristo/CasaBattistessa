@@ -1565,22 +1565,34 @@ const KEY_WA = 'obra_wa', KEY_PSNAP = 'obra_pub_snap', KEY_WAMSG = 'obra_wa_msg'
 const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; };
 const snapNow = () => { const m = l => Object.fromEntries(S[l].map(x => [x.id, hashStr(JSON.stringify({...x, fotos: (x.fotos || []).length})) ])); return {e: m('egresos'), i: m('ingresos'), p: m('partidas'), m: m('modif'), d: m('docs'), c: m('cambios')}; };
 function cambiosTexto(prev, now) {
-  if (!prev) return 'datos actualizados';
-  const NOM = {e: ['egreso', 'egresos', 'o'], i: ['aporte', 'aportes', 'o'], p: ['partida', 'partidas', 'a'], m: ['modificación', 'modificaciones', 'a'], d: ['documento', 'documentos', 'o'], c: ['cambio de dólares', 'cambios de dólares', 'o']}, out = [];
-  Object.keys(NOM).forEach(k => {
-    const a = prev[k] || {}, b = now[k] || {}; let nu = 0, ca = 0;
-    Object.keys(b).forEach(id => { if (!(id in a)) nu++; else if (a[id] !== b[id]) ca++; });
-    if (nu) out.push(nu + ' ' + NOM[k][nu > 1 ? 1 : 0] + ' nuev' + NOM[k][2] + (nu > 1 ? 's' : ''));
-    if (ca) out.push(ca + ' ' + NOM[k][ca > 1 ? 1 : 0] + ' actualizad' + NOM[k][2] + (ca > 1 ? 's' : ''));
+  if (!prev) return '';
+  const sumas = l => { const t = {}; l.forEach(x => { t[x.moneda] = (t[x.moneda] || 0) + (+x.importe || +x.monto || 0); }); return Object.keys(t).map(m => moneyM(t[m], m)).join(' + '); };
+  const def = {
+    e: ['egresos', 'egreso', 'o', x => x.proveedor || x.concepto],
+    i: ['aportes', 'aporte', 'o', x => x.aportante],
+    p: ['partidas', 'partida', 'a', x => x.desc],
+    m: ['modificaciones de presupuesto', 'modificación de presupuesto', 'a', x => x.desc || x.motivo],
+    d: ['documentos', 'documento', 'o', x => x.titulo],
+    c: ['compras o ventas de dólares', 'compra o venta de dólares', 'a', x => x.tipo + ' US$ ' + fmt(x.usd)]
+  }, lista = {e: S.egresos, i: S.ingresos, p: S.partidas, m: S.modif, d: S.docs || [], c: S.cambios || []}, out = [];
+  Object.keys(def).forEach(k => {
+    const a = prev[k] || {}, b = now[k] || {}, nuevos = [], mod = [];
+    lista[k].forEach(x => { if (!(x.id in a)) nuevos.push(x); else if (a[x.id] !== b[x.id]) mod.push(x); });
+    const [pl, sg, g, nom] = def[k], mon = ['e', 'i', 'p', 'm'].includes(k);
+    const nombres = l => { const n = l.map(nom).filter(Boolean).slice(0, 3); return n.length ? ' (' + n.join(', ') + (l.length > 3 ? ' y otros' : '') + ')' : ''; };
+    if (nuevos.length) out.push('• ' + nuevos.length + ' ' + (nuevos.length > 1 ? pl : sg) + ' nuev' + g + (nuevos.length > 1 ? 's' : '') + (mon ? ': ' + sumas(nuevos) : '') + nombres(nuevos));
+    if (mod.length) out.push('• ' + mod.length + ' ' + (mod.length > 1 ? pl : sg) + ' actualizad' + g + (mod.length > 1 ? 's' : '') + nombres(mod));
   });
-  return out.length ? out.join(', ') : 'ajustes menores';
+  const elim = ['e', 'i', 'p', 'm', 'd', 'c'].reduce((n, k) => n + Object.keys(prev[k] || {}).filter(id => !(id in (now[k] || {}))).length, 0);
+  if (elim) out.push('• ' + elim + ' registro' + (elim > 1 ? 's' : '') + ' eliminado' + (elim > 1 ? 's' : ''));
+  return out.length ? out.join('\n') : '• Ajustes menores';
 }
 const wasContactos = () => { try { return JSON.parse(lsGet(KEY_WA, '[]')); } catch (e) { return []; } };
 const waNum = t => String(t || '').replace(/\D/g, '');
 function waLink(c, cambios) {
   const url = location.origin + location.pathname.replace(/index\.html$/, '');
   const nombre = (c.nombre || '').split(' ')[0];
-  const txt = `Hola ${nombre}, actualicé el panel de la obra.${cambios ? ' Novedades: ' + cambios + '.' : ''} Podés verlo acá: ${url}`;
+  const txt = `Hola ${nombre}, actualicé el panel de la obra.${cambios ? '\n\nResumen de novedades:\n' + cambios + '\n' : ''}\nPodés verlo acá: ${url}`;
   return 'https://wa.me/' + waNum(c.tel) + '?text=' + encodeURIComponent(txt);
 }
 function avisosHtml(cambios) {
