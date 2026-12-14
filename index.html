@@ -107,6 +107,15 @@ td{padding:7px 10px;border-bottom:1px solid var(--linea);vertical-align:middle}
 td.n,th.n{text-align:right;white-space:nowrap}
 tr:hover>td{background:color-mix(in srgb,var(--azul-bg) 55%,transparent)}
 tr.sub td{font-weight:600;background:color-mix(in srgb,var(--linea) 45%,transparent);border-bottom-color:var(--trazo)}
+table.cjd tr.mes td{background:var(--fondo2,#f3f1ec);border-top:1px solid var(--linea,#ddd)}
+table.cjd tr.dia td{font-size:.93em}
+table.cjd tr.dia.vacio0 td{color:#8a8a8a}
+table.cjd tr.det td{font-size:.85em;color:#555;background:#fbfaf7}
+table.cjd tr.det td:first-child{padding-left:3.2em}
+.tg{border:0;background:none;cursor:pointer;font-size:1em;width:1.6em;padding:0;color:inherit}
+.tg0{display:inline-block;width:1.6em}
+.dsem{display:inline-block;min-width:2.4em;font-weight:600}
+.dsem.fs{color:#9a5b00}
 tr.tot td{font-weight:700;border-top:1.5px solid var(--tinta);border-bottom:0}
 td.dos small{display:block;color:var(--tenue);font-size:12.5px;line-height:1.2}
 .ind{padding-left:24px}
@@ -604,28 +613,44 @@ function sugerenciaCambio(c) {
 }
 function cajaCalc() {
   const mov = {}, pen = {};
+  const dmov = {}, addD = (f, o) => (dmov[f] || (dmov[f] = [])).push(o);
+  const gNom = id => { const g = S.gremios.find(x => x.id === id); return g ? g.nombre : ''; };
   const get = k => mov[k] || (mov[k] = {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0, cmbA: 0, cmbU: 0});
   const getP = k => pen[k] || (pen[k] = {A: 0, U: 0, c: 0});
   S.ingresos.filter(i => i.estado === 'Recibido' && i.fecha).forEach(i => {
     if (CORTE && i.fecha > CORTE) return;
     const r = get(i.fecha.slice(0, 7)); if (i.moneda === 'ARS') r.apoA += i.importe; else r.apoU += i.importe; r.apo += vE(i);
+    addD(i.fecha, {t: 'apo', txt: [i.aportante, i.concepto].filter(Boolean).join(' · ') || 'Aporte', imp: i.importe, mon: i.moneda, v: vE(i), tc: i.tc});
   });
   (S.cambios || []).filter(x => x.fecha).forEach(x => {
     if (CORTE && x.fecha > CORTE) return;
     const r = get(x.fecha.slice(0, 7)), sg = x.tipo === 'Venta de USD' ? -1 : 1;
     r.cmbU += sg * x.usd; r.cmbA -= sg * x.ars;
+    addD(x.fecha, {t: 'cmb', txt: x.tipo + ' · US$ ' + fmt(x.usd) + ' a $' + fmt(x.tc), imp: x.ars, mon: 'ARS', v: 0, usd: sg * x.usd, ars: -sg * x.ars});
   });
   S.egresos.filter(e => e.estado === 'Pagado' && e.fecha).forEach(e => {
     if (CORTE && e.fecha > CORTE) return;
     const r = get(e.fecha.slice(0, 7)); if (e.moneda === 'ARS') r.egA += e.importe; else r.egU += e.importe; r.eg += vE(e);
+    addD(e.fecha, {t: 'eg', txt: [e.proveedor, e.concepto].filter(Boolean).join(' · ') || 'Egreso', sub: gNom(e.gremioId), imp: e.importe, mon: e.moneda, v: vE(e), tc: e.tc});
   });
   S.egresos.filter(e => e.estado !== 'Pagado' && e.fecha).forEach(e => {
     const r = getP(e.fecha.slice(0, 7)); if (e.moneda === 'ARS') r.A += e.importe; else r.U += e.importe; r.c += vE(e);
   });
-  const keys = Object.keys(mov).sort(), filas = [];
+  const keys = Object.keys(mov).sort(), filas = [], dias = [];
   let sA = 0, sU = 0, sC = 0;
   if (keys.length) {
-    let k = keys[0]; const fin = keys[keys.length - 1];
+    const ultimo = Object.keys(dmov).sort().pop(), finDia = CORTE || (hoy() > ultimo ? hoy() : ultimo);
+    let k = keys[0]; const fin = finDia.slice(0, 7) > keys[keys.length - 1] ? finDia.slice(0, 7) : keys[keys.length - 1];
+    let dA = 0, dU = 0, dC = 0;
+    for (let f = k + '-01'; f <= finDia; ) {
+      const L = dmov[f] || [], ap = L.filter(x => x.t === 'apo'), eg = L.filter(x => x.t === 'eg'), cb = L.filter(x => x.t === 'cmb'), iniC = dC;
+      const apo = ap.reduce((a, x) => a + x.v, 0), egr = eg.reduce((a, x) => a + x.v, 0), cmbU = cb.reduce((a, x) => a + x.usd, 0);
+      dA += ap.filter(x => x.mon === 'ARS').reduce((a, x) => a + x.imp, 0) - eg.filter(x => x.mon === 'ARS').reduce((a, x) => a + x.imp, 0) + cb.reduce((a, x) => a + x.ars, 0);
+      dU += ap.filter(x => x.mon !== 'ARS').reduce((a, x) => a + x.imp, 0) - eg.filter(x => x.mon !== 'ARS').reduce((a, x) => a + x.imp, 0) + cmbU;
+      dC += apo - egr;
+      dias.push({f, k: f.slice(0, 7), iniC, apo, eg: egr, cmbU, sA: dA, sU: dU, sC: dC, L});
+      const d = new Date(f + 'T12:00:00'); d.setDate(d.getDate() + 1); f = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
     while (k <= fin) {
       const r = mov[k] || {apoA: 0, apoU: 0, egA: 0, egU: 0, apo: 0, eg: 0, cmbA: 0, cmbU: 0};
       const iniC = sC; sA += r.apoA - r.egA + r.cmbA; sU += r.apoU - r.egU + r.cmbU; sC += r.apo - r.eg;
@@ -640,7 +665,7 @@ function cajaCalc() {
     const req = Math.max(prog - pagMes, p.c), disp = Math.max(proj, 0), aporte = Math.max(0, req - disp);
     proy.push({k, prog, pend: p.c, req, disp, aporte}); proj = disp + aporte - req;
   });
-  return {filas, proy, sA, sU, sC};
+  return {filas, dias, proy, sA, sU, sC};
 }
 
 /* ---- Dólar blue (venta) de referencia ---- */
@@ -934,6 +959,7 @@ function vDocs() {
 }
 
 /* ============ Cierre de caja ============ */
+const DSEM = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], CAJAX = {m: new Set([hoy().slice(0, 7)]), d: new Set()};
 function vCaja() {
   const c = cajaCalc(), neg = n => n < -0.5 ? 'neg' : '';
   const totApo = c.filas.reduce((s, f) => s + f.apo, 0), totEg = c.filas.reduce((s, f) => s + f.eg, 0), totSug = c.proy.reduce((s, p) => s + p.aporte, 0);
@@ -948,8 +974,14 @@ function vCaja() {
   </div>
   ${sug ? `<div class="al warn" role="status"><h4>● ${sug.titulo}</h4><ul><li>${sug.texto}</li></ul><div class="tools edit"><button class="btn pri" data-act="nuevoCambio" data-tipo="${sug.tipo}" data-usd="${sug.usd}">${sug.boton}</button></div></div>` : ''}
   <h3 class="sec">Movimiento mensual</h3>
-  ${c.filas.length ? `<div class="tw"><table><thead><tr><th>Mes</th><th class="n">Saldo inicial (${MON})</th><th class="n">+ Aportes</th><th class="n">− Egresos pagados</th><th class="n">= Saldo final (${MON})</th><th class="n">Compra / venta US$</th><th class="n">Caja ARS</th><th class="n">Caja USD</th></tr></thead><tbody>
-  ${c.filas.map(f => `<tr><td>${nombreMes(f.k)}</td><td class="n">${money(f.iniC)}</td><td class="n pos">${money(f.apo)}</td><td class="n">${money(f.eg)}</td><td class="n"><b class="${neg(f.sC)}">${money(f.sC)}</b></td><td class="n">${f.cmbU ? (f.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(f.cmbU), 'USD') : '—'}</td><td class="n ${neg(f.sA)}">${moneyM(f.sA, 'ARS')}</td><td class="n ${neg(f.sU)}">${moneyM(f.sU, 'USD')}</td></tr>`).join('')}
+  ${c.filas.length ? `<div class="tools"><button class="btn mini" data-act="cajaTodo" data-v="1">Desplegar todo</button><button class="btn mini" data-act="cajaTodo" data-v="0">Contraer todo</button></div>
+  <div class="tw"><table class="cjd"><thead><tr><th>Mes / día</th><th class="n">Saldo inicial (${MON})</th><th class="n">+ Aportes</th><th class="n">− Egresos pagados</th><th class="n">= Saldo final (${MON})</th><th class="n">Compra / venta US$</th><th class="n">Caja ARS</th><th class="n">Caja USD</th></tr></thead><tbody>
+  ${c.filas.map(f => { const ab = CAJAX.m.has(f.k), ds = c.dias.filter(d => d.k === f.k);
+    return `<tr class="mes"><td><button class="tg" data-act="cajaMes" data-k="${f.k}" aria-expanded="${ab}" aria-label="${ab ? 'Contraer' : 'Desplegar'} ${nombreMes(f.k)}">${ab ? '▾' : '▸'}</button> <b>${nombreMes(f.k)}</b></td><td class="n">${money(f.iniC)}</td><td class="n pos">${money(f.apo)}</td><td class="n">${money(f.eg)}</td><td class="n"><b class="${neg(f.sC)}">${money(f.sC)}</b></td><td class="n">${f.cmbU ? (f.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(f.cmbU), 'USD') : '—'}</td><td class="n ${neg(f.sA)}">${moneyM(f.sA, 'ARS')}</td><td class="n ${neg(f.sU)}">${moneyM(f.sU, 'USD')}</td></tr>`
+    + (ab ? ds.map(d => { const ad = CAJAX.d.has(d.f), nd = new Date(d.f + 'T12:00:00').getDay(), fs = nd === 0 || nd === 6, vac = !d.L.length;
+      return `<tr class="dia${vac ? ' vacio0' : ''}"><td>${vac ? '<span class="tg0"></span>' : `<button class="tg" data-act="cajaDia" data-f="${d.f}" aria-expanded="${ad}" aria-label="${ad ? 'Contraer' : 'Desplegar'} ${fd(d.f)}">${ad ? '▾' : '▸'}</button>`} <span class="dsem${fs ? ' fs' : ''}">${DSEM[nd]}</span> ${d.f.slice(8, 10)}/${d.f.slice(5, 7)}</td><td class="n">${money(d.iniC)}</td><td class="n ${d.apo ? 'pos' : ''}">${d.apo ? money(d.apo) : '—'}</td><td class="n">${d.eg ? money(d.eg) : '—'}</td><td class="n ${neg(d.sC)}">${money(d.sC)}</td><td class="n">${d.cmbU ? (d.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(d.cmbU), 'USD') : '—'}</td><td class="n ${neg(d.sA)}">${moneyM(d.sA, 'ARS')}</td><td class="n ${neg(d.sU)}">${moneyM(d.sU, 'USD')}</td></tr>`
+      + (ad ? d.L.map(x => `<tr class="det"><td>${x.t === 'apo' ? '＋ Aporte' : x.t === 'eg' ? '− Egreso' : '⇄ Cambio'}: ${esc(x.txt)}${x.sub ? ' <small>(' + esc(x.sub) + ')</small>' : ''}</td><td></td><td class="n ${x.t === 'apo' ? 'pos' : ''}">${x.t === 'apo' ? moneyM(x.imp, x.mon) : ''}</td><td class="n">${x.t === 'eg' ? moneyM(x.imp, x.mon) : ''}</td><td class="n">${x.t === 'cmb' ? '' : '<small>' + money(x.v) + '</small>'}</td><td class="n">${x.t === 'cmb' ? moneyM(Math.abs(x.usd), 'USD') : ''}</td><td></td><td></td></tr>`).join('') : '');
+    }).join('') : ''); }).join('')}
   <tr class="tot"><td>Total</td><td></td><td class="n">${money(totApo)}</td><td class="n">${money(totEg)}</td><td class="n">${money(c.sC)}</td><td class="n">${moneyM(c.filas.reduce((s, f) => s + f.cmbU, 0), 'USD')}</td><td class="n">${moneyM(c.sA, 'ARS')}</td><td class="n">${moneyM(c.sU, 'USD')}</td></tr></tbody></table></div>
   <p class="nota">Cuentan solo aportes Recibidos y egresos Pagados, más las compras y ventas de dólares que registres abajo. La caja por moneda usa los importes originales, sin conversión, para conciliar contra el efectivo y las cuentas reales. El consolidado convierte cada movimiento con su propia cotización. Una caja negativa indica que se pagó con fondos de otra moneda o con un aporte que todavía no registraste.</p>` : '<div class="vacio">Sin movimientos de caja. Registrá aportes recibidos y egresos pagados.</div>'}
   <h3 class="sec">Compra y venta de dólares</h3>
@@ -1780,6 +1812,9 @@ document.addEventListener('click', ev => {
   else if (a === 'cacMes') fCacMes();
   else if (a === 'editCacMes') fCacMes(S.cac.find(x => x.mes === id));
   else if (a === 'delCacMes') { if (confirm('¿Borrar este mes del índice?')) { S.cac = S.cac.filter(x => x.mes !== id); guardar(); render(); } }
+  else if (a === 'cajaMes') { const k = el.dataset.k; CAJAX.m.has(k) ? CAJAX.m.delete(k) : CAJAX.m.add(k); render(); }
+  else if (a === 'cajaDia') { const f = el.dataset.f; CAJAX.d.has(f) ? CAJAX.d.delete(f) : CAJAX.d.add(f); render(); }
+  else if (a === 'cajaTodo') { const c = cajaCalc(); CAJAX.m = new Set(el.dataset.v === '1' ? c.filas.map(f => f.k) : []); CAJAX.d = new Set(el.dataset.v === '1' ? c.dias.filter(d => d.L.length).map(d => d.f) : []); render(); }
   else if (a === 'corteHoy') { CORTE = hoy(); render(); }
   else if (a === 'corteTodo') { CORTE = ''; render(); }
   else if (a === 'exportJSON') exportJSON();
