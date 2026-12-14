@@ -959,7 +959,7 @@ function vDocs() {
 }
 
 /* ============ Cierre de caja ============ */
-const DSEM = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], CAJAX = {m: new Set([hoy().slice(0, 7)]), d: new Set()};
+const DSEM = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], CAJAX = {m: new Set([hoy().slice(0, 7)]), d: new Set(), ...(() => { try { return JSON.parse(lsGet('obra_caja_vista', '{}')); } catch (e) { return {}; } })()};
 function vCaja() {
   const c = cajaCalc(), neg = n => n < -0.5 ? 'neg' : '';
   const totApo = c.filas.reduce((s, f) => s + f.apo, 0), totEg = c.filas.reduce((s, f) => s + f.eg, 0), totSug = c.proy.reduce((s, p) => s + p.aporte, 0);
@@ -974,9 +974,9 @@ function vCaja() {
   </div>
   ${sug ? `<div class="al warn" role="status"><h4>● ${sug.titulo}</h4><ul><li>${sug.texto}</li></ul><div class="tools edit"><button class="btn pri" data-act="nuevoCambio" data-tipo="${sug.tipo}" data-usd="${sug.usd}">${sug.boton}</button></div></div>` : ''}
   <h3 class="sec">Movimiento mensual</h3>
-  ${c.filas.length ? `<div class="tools"><button class="btn mini" data-act="cajaTodo" data-v="1">Desplegar todo</button><button class="btn mini" data-act="cajaTodo" data-v="0">Contraer todo</button></div>
+  ${c.filas.length ? `<div class="tools"><button class="btn mini" data-act="cajaTodo" data-v="1">Desplegar todo</button><button class="btn mini" data-act="cajaTodo" data-v="0">Contraer todo</button><label class="hint"><input type="checkbox" data-change="cajaOpc" data-o="oc" ${CAJAX.oc ? 'checked' : ''}> Ocultar días sin movimientos</label><label class="hint"><input type="checkbox" data-change="cajaOpc" data-o="rev" ${CAJAX.rev ? 'checked' : ''}> Más recientes primero</label></div>
   <div class="tw"><table class="cjd"><thead><tr><th>Mes / día</th><th class="n">Saldo inicial (${MON})</th><th class="n">+ Aportes</th><th class="n">− Egresos pagados</th><th class="n">= Saldo final (${MON})</th><th class="n">Compra / venta US$</th><th class="n">Caja ARS</th><th class="n">Caja USD</th></tr></thead><tbody>
-  ${c.filas.map(f => { const ab = CAJAX.m.has(f.k), ds = c.dias.filter(d => d.k === f.k);
+  ${(CAJAX.rev ? [...c.filas].reverse() : c.filas).map(f => { const ab = CAJAX.m.has(f.k), ds = c.dias.filter(d => d.k === f.k && !(CAJAX.oc && !d.L.length)); if (CAJAX.rev) ds.reverse();
     return `<tr class="mes"><td><button class="tg" data-act="cajaMes" data-k="${f.k}" aria-expanded="${ab}" aria-label="${ab ? 'Contraer' : 'Desplegar'} ${nombreMes(f.k)}">${ab ? '▾' : '▸'}</button> <b>${nombreMes(f.k)}</b></td><td class="n">${money(f.iniC)}</td><td class="n pos">${money(f.apo)}</td><td class="n">${money(f.eg)}</td><td class="n"><b class="${neg(f.sC)}">${money(f.sC)}</b></td><td class="n">${f.cmbU ? (f.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(f.cmbU), 'USD') : '—'}</td><td class="n ${neg(f.sA)}">${moneyM(f.sA, 'ARS')}</td><td class="n ${neg(f.sU)}">${moneyM(f.sU, 'USD')}</td></tr>`
     + (ab ? ds.map(d => { const ad = CAJAX.d.has(d.f), nd = new Date(d.f + 'T12:00:00').getDay(), fs = nd === 0 || nd === 6, vac = !d.L.length;
       return `<tr class="dia${vac ? ' vacio0' : ''}"><td>${vac ? '<span class="tg0"></span>' : `<button class="tg" data-act="cajaDia" data-f="${d.f}" aria-expanded="${ad}" aria-label="${ad ? 'Contraer' : 'Desplegar'} ${fd(d.f)}">${ad ? '▾' : '▸'}</button>`} <span class="dsem${fs ? ' fs' : ''}">${DSEM[nd]}</span> ${d.f.slice(8, 10)}/${d.f.slice(5, 7)}</td><td class="n">${money(d.iniC)}</td><td class="n ${d.apo ? 'pos' : ''}">${d.apo ? money(d.apo) : '—'}</td><td class="n">${d.eg ? money(d.eg) : '—'}</td><td class="n ${neg(d.sC)}">${money(d.sC)}</td><td class="n">${d.cmbU ? (d.cmbU > 0 ? '+' : '−') + ' ' + moneyM(Math.abs(d.cmbU), 'USD') : '—'}</td><td class="n ${neg(d.sA)}">${moneyM(d.sA, 'ARS')}</td><td class="n ${neg(d.sU)}">${moneyM(d.sU, 'USD')}</td></tr>`
@@ -1839,6 +1839,7 @@ document.addEventListener('change', ev => {
   if (c === 'group') GROUP = t.value;
   else if (c === 'fg') { FILT.g = t.value; FILT.p = ''; }
   else if (c === 'fp') FILT.p = t.value;
+  else if (c === 'cajaOpc') { CAJAX[t.dataset.o] = t.checked; lsSet('obra_caja_vista', JSON.stringify({oc: !!CAJAX.oc, rev: !!CAJAX.rev})); render(); }
   else if (c === 'dcat') DOCF.cat = t.value;
   else if (c === 'fe') FILT.estado = t.value;
   else if (c === 'gz') GZ = +t.value;
