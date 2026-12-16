@@ -107,6 +107,12 @@ td{padding:7px 10px;border-bottom:1px solid var(--linea);vertical-align:middle}
 td.n,th.n{text-align:right;white-space:nowrap}
 tr:hover>td{background:color-mix(in srgb,var(--azul-bg) 55%,transparent)}
 tr.sub td{font-weight:600;background:color-mix(in srgb,var(--linea) 45%,transparent);border-bottom-color:var(--trazo)}
+h4.rd{margin:14px 0 4px;font-size:14px}
+table.rdt{width:100%;border-collapse:collapse;font-size:13.5px}
+table.rdt td{padding:5px 6px;border-bottom:1px solid var(--linea,#ddd);vertical-align:top}
+.rdl{margin-top:14px}
+.rdl b{font-size:17px;line-height:1.3}
+#resBody .sub{margin:12px 0 0;font-weight:600}
 table.cjd tr.mes td{background:var(--fondo2,#f3f1ec);border-top:1px solid var(--linea,#ddd)}
 table.cjd tr.dia td{font-size:.93em}
 table.cjd tr.dia.vacio0 td{color:#8a8a8a}
@@ -960,11 +966,43 @@ function vDocs() {
 
 /* ============ Cierre de caja ============ */
 const DSEM = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'], CAJAX = {m: new Set([hoy().slice(0, 7)]), d: new Set(), ...(() => { try { return JSON.parse(lsGet('obra_caja_vista', '{}')); } catch (e) { return {}; } })()};
+const DSEMF = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+function resumenDia(f) {
+  const gN = id => { const g = S.gremios.find(x => x.id === id); return g ? g.nombre : ''; };
+  const apo = S.ingresos.filter(i => i.fecha === f), egr = S.egresos.filter(e => e.fecha === f), cmb = (S.cambios || []).filter(x => x.fecha === f);
+  const suma = l => { const t = {}; l.forEach(x => { t[x.moneda] = (t[x.moneda] || 0) + (+x.importe || 0); }); const k = Object.keys(t).sort().reverse(); return k.length ? k.map(m => moneyM(t[m], m)).join(' + ') : '$ 0'; };
+  const apoR = apo.filter(i => i.estado === 'Recibido'), apoP = apo.filter(i => i.estado !== 'Recibido'), egP = egr.filter(e => e.estado === 'Pagado'), egN = egr.filter(e => e.estado !== 'Pagado');
+  const cj = (() => { const k = CORTE; CORTE = ''; try { const c = cajaCalc(); let d = null; c.dias.forEach(x => { if (x.f <= f) d = x; }); return d ? {A: d.sA, U: d.sU, C: d.sC} : {A: 0, U: 0, C: 0}; } finally { CORTE = k; } })();
+  const dn = new Date(f + 'T12:00:00').getDay(), cab = DSEMF[dn] + ' ' + f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4);
+  const lAp = i => [i.aportante, i.concepto].filter(Boolean).join(' · ') || 'Aporte', lEg = e => [e.proveedor, e.concepto].filter(Boolean).join(' · ') || 'Egreso';
+  const txt = [`RESUMEN DEL DÍA · ${cab}`, S.obra.nombre || '', '',
+    `APORTES (${apo.length})`, ...(apo.length ? apo.map(i => `• ${lAp(i)} — ${moneyM(i.importe, i.moneda)} (${i.estado})`) : ['• Sin aportes']), '',
+    `EGRESOS (${egr.length})`, ...(egr.length ? egr.map(e => `• ${lEg(e)}${gN(e.gremioId) ? ' [' + gN(e.gremioId) + ']' : ''} — ${moneyM(e.importe, e.moneda)} (${e.estado})`) : ['• Sin egresos']), '',
+    ...(cmb.length ? [`COMPRA / VENTA DE DÓLARES (${cmb.length})`, ...cmb.map(x => `• ${x.tipo}: US$ ${fmt(x.usd)} a $${fmt(x.tc)} = $ ${fmt(x.ars)}`), ''] : []),
+    'TOTALES DEL DÍA', `• Aportes recibidos: ${suma(apoR)}`, `• Egresos pagados: ${suma(egP)}`, ...(apoP.length ? [`• Aportes pendientes: ${suma(apoP)}`] : []), ...(egN.length ? [`• Egresos pendientes: ${suma(egN)}`] : []), '',
+    'CAJA AL CIERRE DEL DÍA', `• Pesos: ${moneyM(cj.A, 'ARS')}`, `• Dólares: ${moneyM(cj.U, 'USD')}`, `• Saldo de caja: ${money(cj.C)}`].join('\n');
+  const fila = (t, x, imp, mon, extra) => `<tr><td>${t}</td><td>${x}</td><td>${extra || ''}</td><td class="n">${imp}</td></tr>`;
+  const tabla = (tit, filas) => `<h4 class="rd">${tit}</h4>${filas.length ? `<table class="rdt"><tbody>${filas.join('')}</tbody></table>` : '<p class="hint">Sin movimientos.</p>'}`;
+  const html = `<p class="sub">${esc(cab)}</p>`
+    + tabla(`Aportes (${apo.length})`, apo.map(i => fila(esc(lAp(i)), esc(i.estado), moneyM(i.importe, i.moneda), i.moneda)))
+    + tabla(`Egresos (${egr.length})`, egr.map(e => fila(esc(lEg(e)), esc(e.estado), moneyM(e.importe, e.moneda), e.moneda, esc(gN(e.gremioId)))))
+    + (cmb.length ? tabla(`Compra / venta de dólares (${cmb.length})`, cmb.map(x => fila(esc(x.tipo), 'US$ ' + fmt(x.usd) + ' a $' + fmt(x.tc), moneyM(x.ars, 'ARS'), 'ARS'))) : '')
+    + `<div class="lect rdl"><div><small>Aportes recibidos</small><b>${suma(apoR)}</b></div><div><small>Egresos pagados</small><b>${suma(egP)}</b></div><div><small>Caja en pesos al cierre</small><b class="${cj.A < -0.5 ? 'neg' : ''}">${moneyM(cj.A, 'ARS')}</b></div><div><small>Caja en dólares al cierre</small><b class="${cj.U < -0.5 ? 'neg' : ''}">${moneyM(cj.U, 'USD')}</b></div></div>`;
+  return {txt, html};
+}
+let RESTXT = '';
+function abrirResumenDia(f) {
+  f = f || hoy(); const r = resumenDia(f); RESTXT = r.txt;
+  $('#modal').innerHTML = `<div class="ov"><div class="md ancho"><h3>Resumen diario</h3>
+    <label class="in">Fecha<input type="date" id="resF" value="${f}" data-change="resDia"></label>
+    <div id="resBody">${r.html}</div>
+    <div class="bt"><button class="btn" data-act="resCopiar">Copiar texto</button><button class="btn pri" data-act="cerrar">Cerrar</button></div><p class="hint" id="resMsg" role="status"></p></div></div>`;
+}
 function vCaja() {
   const c = cajaCalc(), neg = n => n < -0.5 ? 'neg' : '';
   const totApo = c.filas.reduce((s, f) => s + f.apo, 0), totEg = c.filas.reduce((s, f) => s + f.eg, 0), totSug = c.proy.reduce((s, p) => s + p.aporte, 0);
   const sug = sugerenciaCambio(c), cmb = [...(S.cambios || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-  return `<div class="titulo"><h2>Cierre de caja${CORTE ? ' al ' + fd(CORTE) : ''}</h2><div class="sp"></div>
+  return `<div class="titulo"><h2>Cierre de caja${CORTE ? ' al ' + fd(CORTE) : ''}</h2><button class="btn pri" data-act="resumenDia">Resumen diario</button><div class="sp"></div>
     <label class="hint" for="corte">Cierre al</label><input type="date" id="corte" value="${CORTE}"><button class="btn" data-act="corteHoy">Hoy</button><button class="btn" data-act="corteTodo">Todo</button></div>
   <div class="lect">
     <div><small>Saldo de caja</small><b class="${neg(c.sC)}">${money(c.sC)}</b><em>aportes recibidos − egresos pagados</em></div>
@@ -1815,6 +1853,8 @@ document.addEventListener('click', ev => {
   else if (a === 'cajaMes') { const k = el.dataset.k; CAJAX.m.has(k) ? CAJAX.m.delete(k) : CAJAX.m.add(k); render(); }
   else if (a === 'cajaDia') { const f = el.dataset.f; CAJAX.d.has(f) ? CAJAX.d.delete(f) : CAJAX.d.add(f); render(); }
   else if (a === 'cajaTodo') { const c = cajaCalc(); CAJAX.m = new Set(el.dataset.v === '1' ? c.filas.map(f => f.k) : []); CAJAX.d = new Set(el.dataset.v === '1' ? c.dias.filter(d => d.L.length).map(d => d.f) : []); render(); }
+  else if (a === 'resumenDia') abrirResumenDia();
+  else if (a === 'resCopiar') { const m = $('#resMsg'); const ok = () => { if (m) m.textContent = 'Texto copiado: pegalo donde lo necesites.'; }; (navigator.clipboard ? navigator.clipboard.writeText(RESTXT) : Promise.reject()).then(ok).catch(() => { const ta = document.createElement('textarea'); ta.value = RESTXT; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { if (m) m.textContent = 'No se pudo copiar automáticamente.'; } ta.remove(); }); }
   else if (a === 'corteHoy') { CORTE = hoy(); render(); }
   else if (a === 'corteTodo') { CORTE = ''; render(); }
   else if (a === 'exportJSON') exportJSON();
@@ -1840,6 +1880,7 @@ document.addEventListener('change', ev => {
   else if (c === 'fg') { FILT.g = t.value; FILT.p = ''; }
   else if (c === 'fp') FILT.p = t.value;
   else if (c === 'cajaOpc') { CAJAX[t.dataset.o] = t.checked; lsSet('obra_caja_vista', JSON.stringify({oc: !!CAJAX.oc, rev: !!CAJAX.rev})); render(); }
+  else if (c === 'resDia') { if (t.value) abrirResumenDia(t.value); }
   else if (c === 'dcat') DOCF.cat = t.value;
   else if (c === 'fe') FILT.estado = t.value;
   else if (c === 'gz') GZ = +t.value;
