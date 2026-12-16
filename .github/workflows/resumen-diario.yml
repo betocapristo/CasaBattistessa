@@ -1,0 +1,27 @@
+name: Resumen diario por correo
+on:
+  schedule:
+    - cron: '55 2 * * *'   # 23:55 hora Argentina (UTC-3); GitHub puede demorarlo algunos minutos
+  workflow_dispatch:
+    inputs:
+      fecha:
+        description: 'Fecha a resumir (AAAA-MM-DD). Vacío = el día que termina.'
+        required: false
+permissions:
+  contents: read
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save nodemailer@6
+      - run: node scripts/resumen_diario.mjs
+        env:
+          CLAVE: ${{ secrets.CLAVE }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          FECHA: ${{ github.event.inputs.fecha }}

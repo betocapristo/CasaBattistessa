@@ -352,8 +352,10 @@ function migrar(d) {
 function cargarLocal() {
   try { const r = lsGet(KEY, null); S = r ? migrar(JSON.parse(r)) : nuevoEstado(); } catch (e) { S = nuevoEstado(); }
 }
+const RESP = {t: null, h: 0, ocupado: false};
 function guardar() {
   if (VISOR) return;
+  programarRespaldo();
   S.actualizado = new Date().toISOString();
   lsSet(KEY, JSON.stringify(S));
   try {
@@ -700,7 +702,7 @@ function pintarRiel() {
     `<a class="parquelink" href="parque/index.html${VISOR ? '' : '?editar=1'}"><svg viewBox="0 0 40 28" width="30" height="21" aria-hidden="true"><path d="M2 26V11L20 3l18 8v15z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M11 26V14h18v12M11 18h18M11 22h18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Inversión Parque</span></a>` +
     NAV.map(g => `<div class="grupo">${g.g}</div>` + g.items.filter(([v]) => !(VISOR && v === 'config')).map(([v, l]) => `<button class="nav ${v === VIEW ? 'on' : ''}" data-act="vista" data-v="${v}">${l}</button>`).join('')).join('') +
     (VISOR ? '' : `<button class="pubbtn" data-act="publicarRapido">Publicar para el propietario</button>`) +
-    `<div class="pie">${VISOR ? 'Vista de solo lectura' : 'Edición · datos en este navegador'}<br>Dólar blue de referencia: $${fmt(S.obra.tc)}</div>`;
+    `<div class="pie">${VISOR ? 'Vista de solo lectura' : 'Edición · datos en este navegador'}<br>${VISOR ? '' : esc(respTexto()) + '<br>'}Dólar blue de referencia: $${fmt(S.obra.tc)}</div>`;
 }
 function pintarRotulo() {
   const fines = S.etapas.map(etapaFin).filter(Boolean).sort(), fin = fines.length ? fines[fines.length - 1] : '';
@@ -1700,6 +1702,32 @@ function publicarRapido() {
   ], {clave: ''}, o => { publicarJob({repo: g.repo, branch: g.branch || 'main', token: g.token, clave: o.clave, todas: 'no', auto: 1}); return false; });
   const bt = $('#modal .bt .btn.pri'); if (bt) bt.textContent = 'Publicar';
 }
+/* ---- Respaldo automático cifrado (respaldo.json), independiente de lo que ve el propietario ---- */
+function programarRespaldo() { if (VISOR) return; clearTimeout(RESP.t); RESP.t = setTimeout(hacerRespaldo, 45000); }
+async function hacerRespaldo() {
+  if (VISOR || RESP.ocupado) return;
+  const gh = (() => { try { return JSON.parse(lsGet(KEY_GH, '{}')); } catch (e) { return {}; } })(); let clave = '';
+  try { clave = sessionStorage.getItem('obra_clave') || ''; } catch (e) { /* noop */ }
+  if (!gh.token || !gh.repo || !clave || !window.crypto || !crypto.subtle) return;
+  const json = JSON.stringify(S), h = hashStr(json); if (h === RESP.h) return;
+  RESP.ocupado = true;
+  try {
+    const [owner, repo] = gh.repo.trim().split('/'), H = {Authorization: 'Bearer ' + gh.token.trim(), Accept: 'application/vnd.github+json'};
+    const url = `https://api.github.com/repos/${owner}/${repo}/contents/respaldo.json`, salt = saltLocal(), key = await derivar(clave, salt);
+    const {iv, ct} = await cifrarBytes(new TextEncoder().encode(json), key);
+    const cont = b64(new TextEncoder().encode(JSON.stringify({v: 1, alg: 'AES-GCM/PBKDF2-SHA256', salt: b64(salt), iv: b64(iv), ct: b64(ct)})));
+    for (let n = 0; n < 4; n++) {
+      let sha; const g = await fetch(url + '?ref=' + encodeURIComponent(gh.branch || 'main') + '&_=' + Date.now() + n, {headers: H, cache: 'no-store'});
+      if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error('GitHub ' + g.status);
+      const r = await fetch(url, {method: 'PUT', headers: {...H, 'Content-Type': 'application/json'}, cache: 'no-store', body: JSON.stringify({message: 'Respaldo automático', content: cont, branch: gh.branch || 'main', ...(sha ? {sha} : {})})});
+      if (r.ok) { RESP.h = h; lsSet('obra_resp_ult', String(Date.now())); break; }
+      if (r.status !== 409 && r.status !== 422) throw new Error('GitHub ' + r.status);
+      await new Promise(res => setTimeout(res, 1200 * (n + 1)));
+    }
+  } catch (e) { /* se reintenta con el próximo cambio */ }
+  RESP.ocupado = false;
+}
+const respTexto = () => { const t = +lsGet('obra_resp_ult', '0'); if (!t) return 'Respaldo en GitHub: se activa al publicar'; const m = Math.round((Date.now() - t) / 60000); return 'Respaldo en GitHub: ' + (m < 1 ? 'recién' : m < 90 ? 'hace ' + m + ' min' : 'hace ' + Math.round(m / 60) + ' h'); };
 async function publicarJob(c) {
   const est = document.createElement('p'); est.className = 'hint'; est.id = 'pubEstado'; est.setAttribute('role', 'status'); $('#modal form').appendChild(est);
   const say = t => { est.textContent = t; };
@@ -1750,7 +1778,7 @@ async function publicarJob(c) {
     await put('data.json', b64(new TextEncoder().encode(JSON.stringify(env))), 'Actualización de datos de obra (Rev. ' + (S.rev || 0) + ')');
     lsSet(KEY_GH, JSON.stringify({repo: c.repo, branch: c.branch, token: c.token, ch: c.ch || await sha(c.clave + '|' + saltLocal().join('.')), ultima: Date.now()})); lsSet(KEY_EXP, Date.now());
     try { sessionStorage.setItem('obra_clave', c.clave); } catch (e2) { /* noop */ }
-    logc('Publicación', c.repo + ' · ' + ids.length + ' fotos nuevas'); guardar();
+    logc('Publicación', c.repo + ' · ' + ids.length + ' fotos nuevas'); guardar(); hacerRespaldo();
     let prevS = null; try { prevS = JSON.parse(lsGet(KEY_PSNAP, 'null')); } catch (e3) { /* noop */ }
     const nowS = snapNow(); if (!prevS) lsSet(KEY_PSNAP, JSON.stringify(nowS));
     const cambios = cambiosTexto(prevS, nowS); lsSet(KEY_WAMSG, cambios);
