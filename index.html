@@ -463,6 +463,16 @@ function pagosCalc(p) {
   return (p.pagos || []).map(x => { const b = fechaBase(p, x), f = b ? addDias(b, +x.dias || 0) : ''; return {...x, monto: V * (+x.pct || 0) / 100, fecha: f, mes: f.slice(0, 7)}; });
 }
 const planMeses = p => pagosCalc(p).filter(x => x.mes).map(x => ({mes: x.mes, monto: x.monto}));
+/* Saldo pendiente de cada partida que no está en el plan de pagos con fecha (no entra en "Aportes a solicitar") */
+function sinFechaPago() {
+  const mh = hoy().slice(0, 7), items = [];
+  S.partidas.forEach(p => {
+    const pend = vP(p) - conv(ejecutadoNat(p).tot, p.moneda, p.tc, MON), prog = planMeses(p).filter(x => x.mes >= mh).reduce((a, x) => a + conv(x.monto, p.moneda, p.tc, MON), 0), v = pend - prog;
+    if (v > 0.5) items.push({p, v});
+  });
+  items.sort((a, b) => b.v - a.v);
+  return {items, total: items.reduce((a, x) => a + x.v, 0)};
+}
 function planPorMes() {
   const o = {};
   S.partidas.forEach(p => planMeses(p).forEach(x => { o[x.mes] = (o[x.mes] || 0) + conv(x.monto, p.moneda, p.tc, MON); }));
@@ -1003,15 +1013,16 @@ function abrirResumenDia(f) {
 function vCaja() {
   const c = cajaCalc(), neg = n => n < -0.5 ? 'neg' : '';
   const totApo = c.filas.reduce((s, f) => s + f.apo, 0), totEg = c.filas.reduce((s, f) => s + f.eg, 0), totSug = c.proy.reduce((s, p) => s + p.aporte, 0);
-  const sug = sugerenciaCambio(c), cmb = [...(S.cambios || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+  const sf = sinFechaPago(), sug = sugerenciaCambio(c), cmb = [...(S.cambios || [])].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   return `<div class="titulo"><h2>Cierre de caja${CORTE ? ' al ' + fd(CORTE) : ''}</h2><button class="btn pri" data-act="resumenDia">Resumen diario</button><div class="sp"></div>
     <label class="hint" for="corte">Cierre al</label><input type="date" id="corte" value="${CORTE}"><button class="btn" data-act="corteHoy">Hoy</button><button class="btn" data-act="corteTodo">Todo</button></div>
   <div class="lect">
     <div><small>Saldo de caja</small><b class="${neg(c.sC)}">${money(c.sC)}</b><em>aportes recibidos − egresos pagados</em></div>
     <div><small>Caja en pesos</small><b class="${neg(c.sA)}">${moneyM(c.sA, 'ARS')}</b><em>${c.sA < -0.5 ? 'pagado de más: reponer pesos' : 'disponible en pesos'}</em></div>
     <div><small>Caja en dólares</small><b class="${neg(c.sU)}">${moneyM(c.sU, 'USD')}</b><em>${c.sU < -0.5 ? 'en rojo: comprá dólares con pesos' : 'disponible en dólares'}</em></div>
-    <div><small>Aportes a solicitar</small><b class="${totSug > 0 ? 'neg' : 'pos'}">${money(totSug)}</b><em>según plan de pagos y egresos pendientes</em></div>
+    <div><small>Aportes a solicitar</small><b class="${totSug > 0 ? 'neg' : 'pos'}">${money(totSug)}</b><em>según plan de pagos y egresos pendientes${sf.total > 0.5 ? ' · <b class="neg">+ ' + money(sf.total) + ' sin fecha de pago</b>' : ''}</em></div>
   </div>
+  ${sf.total > 0.5 ? `<div class="al warn" role="status"><h4>● Saldo pendiente sin fecha de pago: ${money(sf.total)}</h4><ul><li>No entra en "Aportes a solicitar" porque no tiene cuotas con fecha. Caja disponible hoy: <b>${money(c.sC)}</b>${c.sC < sf.total ? ' — no alcanza para cubrirlo' : ''}.</li>${sf.items.slice(0, 5).map(x => `<li>${esc(gNombre(x.p.gremioId))} › ${esc(x.p.desc)}: ${money(x.v)}</li>`).join('')}</ul><p class="hint">Cargá las cuotas con fecha en la partida (Presupuesto) para que se proyecte el aporte necesario.</p></div>` : ''}
   ${sug ? `<div class="al warn" role="status"><h4>● ${sug.titulo}</h4><ul><li>${sug.texto}</li></ul><div class="tools edit"><button class="btn pri" data-act="nuevoCambio" data-tipo="${sug.tipo}" data-usd="${sug.usd}">${sug.boton}</button></div></div>` : ''}
   <h3 class="sec">Movimiento mensual</h3>
   ${c.filas.length ? `<div class="tools"><button class="btn mini" data-act="cajaTodo" data-v="1">Desplegar todo</button><button class="btn mini" data-act="cajaTodo" data-v="0">Contraer todo</button><label class="hint"><input type="checkbox" data-change="cajaOpc" data-o="oc" ${CAJAX.oc ? 'checked' : ''}> Ocultar días sin movimientos</label><label class="hint"><input type="checkbox" data-change="cajaOpc" data-o="rev" ${CAJAX.rev ? 'checked' : ''}> Más recientes primero</label></div>
