@@ -594,6 +594,12 @@ function alertasPartidas() {
   });
   return out;
 }
+const normT = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function egresosDuplicados() {
+  const ok = new Set(S.obra.dupOk || []), g = {};
+  S.egresos.forEach(e => { const k = [normT(e.proveedor), normT(e.concepto), Math.round((+e.importe || 0) * 100), e.moneda].join('|'); (g[k] || (g[k] = [])).push(e); });
+  return Object.keys(g).filter(k => g[k].length > 1 && !ok.has(k) && (g[k][0].proveedor || g[k][0].concepto)).map(k => ({k, l: g[k].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''))}));
+}
 function bannerAlertas() {
   const g = alertasGremios(), t = totales(), ap = alertasPartidas();
   const tot = t.pres > 0 && t.pag + t.pen > t.pres + 0.5 ? `<li><b>Obra completa</b>: lo incurrido ${money(t.pag + t.pen)} supera el presupuesto vigente ${money(t.pres)} (exceso ${money(t.pag + t.pen - t.pres)}).</li>` : '';
@@ -603,8 +609,9 @@ function bannerAlertas() {
   const pend = S.modif.filter(m => !m.aprobado).length;
   const dias = (Date.now() - (+lsGet(KEY_EXP, 0))) / 864e5;
   const hoy0 = hoy(), vd = (S.docs || []).filter(d => d.vence).map(d => ({d, dias: difDias(hoy0, d.vence)})).filter(x => x.dias <= 30).sort((a, b) => a.dias - b.dias);
-  const cj = cajaCalc(), sg = sugerenciaCambio(cj);
+  const cj = cajaCalc(), sg = sugerenciaCambio(cj), dup = VISOR ? [] : egresosDuplicados();
   let h = '';
+  if (dup.length) h += `<div class="al warn" role="alert"><h4>● Posibles egresos duplicados (${dup.length})</h4><ul>${dup.map(d => `<li><b>${esc([d.l[0].proveedor, d.l[0].concepto].filter(Boolean).join(' · '))}</b> por ${moneyM(d.l[0].importe, d.l[0].moneda)}: ${d.l.length} egresos (${d.l.map(e => fd(e.fecha) + ' ' + esc(e.estado)).join(', ')}). <button class="btn mini" data-act="dupOk" data-k="${encodeURIComponent(d.k)}">Es correcto, descartar aviso</button></li>`).join('')}</ul><p class="hint">Mismo proveedor, concepto e importe. Si es un error, borrá el repetido desde Egresos; si son pagos distintos (cuotas), descartá el aviso.</p></div>`;
   if (sg) h += `<div class="al warn"><h4>● ${sg.titulo}</h4><ul><li>${sg.texto}</li></ul></div>`;
   if (vd.length) h += `<div class="al warn"><h4>● Documentos por vencer o vencidos (${vd.length})</h4><ul>${vd.map(x => `<li><b>${esc(x.d.titulo)}</b> (${esc(x.d.categoria)}): ${x.dias < 0 ? 'venció el ' + fd(x.d.vence) + ' (hace ' + (-x.dias) + ' días)' : x.dias === 0 ? 'vence hoy' : 'vence el ' + fd(x.d.vence) + ' (en ' + x.dias + ' días)'}.</li>`).join('')}</ul></div>`;
   if (bad.length || bad2.length || tot) h += `<div class="al bad" role="alert"><h4>▲ Sobrepresupuesto (${bad.length + bad2.length + (tot ? 1 : 0)})</h4><ul>${tot}${bad.map(li).join('')}${bad2.map(a => `<li>${a.html}</li>`).join('')}</ul></div>`;
@@ -1892,6 +1899,7 @@ document.addEventListener('click', ev => {
   else if (a === 'cajaMes') { const k = el.dataset.k; CAJAX.m.has(k) ? CAJAX.m.delete(k) : CAJAX.m.add(k); render(); }
   else if (a === 'cajaDia') { const f = el.dataset.f; CAJAX.d.has(f) ? CAJAX.d.delete(f) : CAJAX.d.add(f); render(); }
   else if (a === 'cajaTodo') { const c = cajaCalc(); CAJAX.m = new Set(el.dataset.v === '1' ? c.filas.map(f => f.k) : []); CAJAX.d = new Set(el.dataset.v === '1' ? c.dias.filter(d => d.L.length).map(d => d.f) : []); render(); }
+  else if (a === 'dupOk') { (S.obra.dupOk = S.obra.dupOk || []).push(decodeURIComponent(el.dataset.k)); logc('Aviso de duplicado descartado', ''); guardar(); render(); }
   else if (a === 'resumenDia') abrirResumenDia();
   else if (a === 'resCopiar') { const m = $('#resMsg'); const ok = () => { if (m) m.textContent = 'Texto copiado: pegalo donde lo necesites.'; }; (navigator.clipboard ? navigator.clipboard.writeText(RESTXT) : Promise.reject()).then(ok).catch(() => { const ta = document.createElement('textarea'); ta.value = RESTXT; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { if (m) m.textContent = 'No se pudo copiar automáticamente.'; } ta.remove(); }); }
   else if (a === 'corteHoy') { CORTE = hoy(); render(); }
